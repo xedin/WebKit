@@ -3263,15 +3263,7 @@ ErrorCode YarrPattern::compile(StringView patternString)
 }
 
 YarrPattern::YarrPattern(StringView pattern, OptionSet<Flags> flags, ErrorCode& error, ExecutionMode executionMode)
-    : m_containsBackreferences(false)
-    , m_containsBOL(false)
-    , m_containsLookbehinds(false)
-    , m_containsUnsignedLengthPattern(false)
-    , m_containsModifiers(false)
-    , m_hasCopiedParenSubexpressions(false)
-    , m_hasNamedCaptureGroups(false)
-    , m_saveInitialStartValue(false)
-    , m_executionMode(executionMode)
+    : m_executionMode(executionMode)
     , m_flags(flags)
 {
     ASSERT(m_flags != Flags::DeletedValue);

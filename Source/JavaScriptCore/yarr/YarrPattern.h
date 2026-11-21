@@ -741,14 +741,18 @@ public:
         return CompileMode::Legacy;
     }
 
-    bool m_containsBackreferences : 1;
-    bool m_containsBOL : 1;
-    bool m_containsLookbehinds : 1;
-    bool m_containsUnsignedLengthPattern : 1;
-    bool m_containsModifiers : 1;
-    bool m_hasCopiedParenSubexpressions : 1;
-    bool m_hasNamedCaptureGroups : 1;
-    bool m_saveInitialStartValue : 1;
+    // An anonymous struct, so Swift reads and writes these bitfields of a noncopyable value without
+    // consuming it (KIT/docs/interop-limitations.md 74, 75). Same layout and C++ uses as bare bitfields.
+    struct {
+        bool m_containsBackreferences : 1 { false };
+        bool m_containsBOL : 1 { false };
+        bool m_containsLookbehinds : 1 { false };
+        bool m_containsUnsignedLengthPattern : 1 { false };
+        bool m_containsModifiers : 1 { false };
+        bool m_hasCopiedParenSubexpressions : 1 { false };
+        bool m_hasNamedCaptureGroups : 1 { false };
+        bool m_saveInitialStartValue : 1 { false };
+    };
     ExecutionMode m_executionMode { ExecutionMode::IncludeSubpatterns };
     OptionSet<Flags> m_flags;
     SpecificPattern m_specificPattern { SpecificPattern::None };
