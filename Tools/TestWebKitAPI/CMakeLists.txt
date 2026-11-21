@@ -239,6 +239,7 @@ if (ENABLE_JAVASCRIPTCORE)
         Tests/JavaScriptCore/StrongBlock.cpp
         Tests/JavaScriptCore/WeakSet.cpp
         Tests/JavaScriptCore/YarrInterpreterBench.cpp
+        Tests/JavaScriptCore/YarrJITBench.cpp
     )
 
     set(TestJavaScriptCore_LIBRARIES
