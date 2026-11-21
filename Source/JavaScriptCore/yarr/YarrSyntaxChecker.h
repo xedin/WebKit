@@ -30,6 +30,6 @@
 
 namespace JSC { namespace Yarr {
 
-ErrorCode checkSyntax(StringView pattern, StringView flags);
+JS_EXPORT_PRIVATE ErrorCode checkSyntax(StringView pattern, StringView flags);
 
 }} // JSC::Yarr

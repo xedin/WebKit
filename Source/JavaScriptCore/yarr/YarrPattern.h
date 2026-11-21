@@ -51,7 +51,7 @@ struct PatternDisjunction;
 // there), or nullopt when no sound filter exists. The filter position is selected from the flags:
 // sticky filters at lastIndex; a non-global non-sticky pattern filters at position 0 (only when
 // ^-anchored and not multiline); any other pattern has no filter. Safe to call on a compiler thread.
-std::optional<WTF::BitSet<256>> computeFirstCharacterBitmap(StringView, OptionSet<Flags>);
+JS_EXPORT_PRIVATE std::optional<WTF::BitSet<256>> computeFirstCharacterBitmap(StringView, OptionSet<Flags>);
 
 enum class CompileMode : uint8_t {
     Legacy,
@@ -712,9 +712,9 @@ public:
         return offsetVectorBaseForNamedCaptures() + duplicateNamedGroupId - 1;
     }
 
-    void dumpPatternString(PrintStream& out, StringView patternString);
-    void dumpPattern(StringView pattern);
-    void dumpPattern(PrintStream& out, StringView pattern);
+    JS_EXPORT_PRIVATE void dumpPatternString(PrintStream& out, StringView patternString);
+    JS_EXPORT_PRIVATE void dumpPattern(StringView pattern);
+    JS_EXPORT_PRIVATE void dumpPattern(PrintStream& out, StringView pattern);
 
     bool global() const { return m_flags.contains(Flags::Global); }
     bool ignoreCase() const { return m_flags.contains(Flags::IgnoreCase); }
