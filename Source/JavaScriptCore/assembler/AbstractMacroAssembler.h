@@ -459,6 +459,16 @@ public:
         friend bool operator==(const Label&, const Label&) = default;
 
         bool isSet() const { return m_label.isSet(); }
+
+        // The label's decoded offset, and the label at an offset this buffer gave out (a value that may be moved
+        // as plain bytes: AssemblerLabel itself is address-signed under JIT_SIGN_ASSEMBLER_BUFFER).
+        uint32_t offset() const { return m_label.offset(); }
+        static Label fromOffset(uint32_t offset)
+        {
+            Label result;
+            result.m_label = AssemblerLabel(offset);
+            return result;
+        }
     private:
         AssemblerLabel m_label;
     };
@@ -510,7 +520,15 @@ public:
         }
 
         bool isSet() const { return m_label.isSet(); }
-        
+
+        uint32_t offset() const { return m_label.offset(); }
+        static DataLabelPtr fromOffset(uint32_t offset)
+        {
+            DataLabelPtr result;
+            result.m_label = AssemblerLabel(offset);
+            return result;
+        }
+
     private:
         AssemblerLabel m_label;
     };
@@ -743,6 +761,40 @@ public:
         }
 
         bool isSet() const { return m_label.isSet(); }
+
+        // A jump's fields with the label's offset decoded: trivially copyable, so it may be moved as plain bytes
+        // (AssemblerLabel is address-signed under JIT_SIGN_ASSEMBLER_BUFFER, so a Jump may not be).
+        struct Bits {
+            uint32_t offset { std::numeric_limits<uint32_t>::max() };
+#if CPU(ARM64)
+            unsigned bitNumber { 0 };
+            ARM64Assembler::JumpType type { ARM64Assembler::JumpNoCondition };
+            ARM64Assembler::Condition condition { ARM64Assembler::ConditionInvalid };
+            bool is64Bit { false };
+            ARM64Assembler::RegisterID compareRegister { ARM64Registers::InvalidGPRReg };
+#endif
+        };
+        Bits bits() const
+        {
+#if CPU(ARM64)
+            return { m_label.offset(), m_bitNumber, m_type, m_condition, m_is64Bit, m_compareRegister };
+#else
+            return { m_label.offset() };
+#endif
+        }
+        static Jump fromBits(const Bits& bits)
+        {
+            Jump result;
+            result.m_label = AssemblerLabel(bits.offset);
+#if CPU(ARM64)
+            result.m_bitNumber = bits.bitNumber;
+            result.m_type = bits.type;
+            result.m_condition = bits.condition;
+            result.m_is64Bit = bits.is64Bit;
+            result.m_compareRegister = bits.compareRegister;
+#endif
+            return result;
+        }
 
     private:
         AssemblerLabel m_label;
