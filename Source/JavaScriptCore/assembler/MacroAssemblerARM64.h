@@ -178,7 +178,7 @@ public:
             m_assembler.add<32>(dest, dest, src);
     }
 
-    void add32(TrustedImm32 imm, RegisterID dest)
+    ALWAYS_INLINE void add32(TrustedImm32 imm, RegisterID dest)
     {
         add32(imm, dest, dest);
     }
@@ -188,7 +188,7 @@ public:
         add32AndSetFlags(imm, dest, dest);
     }
 
-    void add32(TrustedImm32 imm, RegisterID src, RegisterID dest)
+    ALWAYS_INLINE void add32(TrustedImm32 imm, RegisterID src, RegisterID dest)
     {
         auto immediate = imm.m_value;
         if (!immediate) {
@@ -2380,7 +2380,7 @@ public:
         m_assembler.sxtb<64>(dest, src);
     }
 
-    void store64(RegisterID src, Address address)
+    ALWAYS_INLINE void store64(RegisterID src, Address address)
     {
         if (tryStoreWithOffset<64>(src, address.base, address.offset))
             return;
@@ -4352,7 +4352,7 @@ public:
         }
     }
 
-    void move(TrustedImm32 imm, RegisterID dest)
+    ALWAYS_INLINE void move(TrustedImm32 imm, RegisterID dest)
     {
         moveInternal<TrustedImm32, int32_t>(imm, dest);
     }
@@ -7667,7 +7667,7 @@ protected:
     }
 
     template<typename ImmediateType, typename rawType>
-    void moveInternal(ImmediateType imm, RegisterID dest)
+    ALWAYS_INLINE void moveInternal(ImmediateType imm, RegisterID dest)
     {
         const int dataSize = sizeof(rawType) * 8;
         const int numberHalfWords = dataSize / 16;
@@ -7788,7 +7788,7 @@ protected:
         m_assembler.movk<32>(dest, getHalfword(value, 1), 16);
     }
 
-    void moveWithFixedWidth(TrustedImmPtr imm, RegisterID dest)
+    ALWAYS_INLINE void moveWithFixedWidth(TrustedImmPtr imm, RegisterID dest)
     {
         intptr_t value = reinterpret_cast<intptr_t>(imm.m_value);
         m_assembler.movz<64>(dest, getHalfword(value, 0));
