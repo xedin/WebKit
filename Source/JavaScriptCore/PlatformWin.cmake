@@ -46,6 +46,7 @@ set(_jsc_swift_flags
     -module-name JSCSwift -wmo -O -swift-version 6
     -sdk "${_jsc_swift_sdk}"
     -cxx-interoperability-mode=default -Xcc "-fmodule-map-file=${JAVASCRIPTCORE_DIR}/JSCSwiftBoundary.modulemap"
+    -Xcc "-I${JavaScriptCore_DERIVED_SOURCES_DIR}"
     -Xcc -std=c++2b -Xcc -fno-exceptions -Xcc -fignore-exceptions -Xcc -fvisibility=hidden
     -Xcc -O2 -Xllvm -enable-dfa-jump-thread
     -enable-upcoming-feature ExistentialAny -enable-upcoming-feature InternalImportsByDefault
