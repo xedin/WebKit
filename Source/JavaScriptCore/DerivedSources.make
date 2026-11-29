@@ -65,12 +65,22 @@ VPATH = \
 
 JavaScriptCore_SCRIPTS_DIR = $(JavaScriptCore)/Scripts
 
+# The Swift Yarr JIT's assembler forwarders, generated from yarr/YarrJITAssemblerOperations.in.
+YARR_JIT_ASSEMBLER_FACADE_FILES = \
+    YarrJITAssemblerOperations.cpp \
+    YarrJITAssemblerOperations.h \
+    YarrJITAssemblerPrivateOperations.h \
+    YarrJITContextOperations.swift \
+#
+YARR_JIT_ASSEMBLER_FACADE_FILES_PATTERNS = $(call to-pattern, $(YARR_JIT_ASSEMBLER_FACADE_FILES))
+
 .PHONY : all
 all : \
     Lexer.lut.h \
     KeywordLookup.h \
     LexerUnicodePropertyTables.h \
     RegExpJitTables.h \
+    $(YARR_JIT_ASSEMBLER_FACADE_FILES) \
     UnicodePatternTables.h \
     yarr/YarrCanonicalizeUnicode.cpp \
     WasmOps.h \
@@ -252,6 +262,11 @@ Lexer.lut.h: Keywords.table $(JavaScriptCore)/create_hash_table
 
 RegExpJitTables.h: yarr/create_regex_tables
 	$(PYTHON) $^ > $@
+
+# The Swift Yarr JIT's assembler forwarders
+
+$(YARR_JIT_ASSEMBLER_FACADE_FILES_PATTERNS): $(JavaScriptCore)/yarr/generateYarrJITAssemblerFacade.py $(JavaScriptCore)/yarr/YarrJITAssemblerOperations.in
+	$(PYTHON) $(JavaScriptCore)/yarr/generateYarrJITAssemblerFacade.py $(JavaScriptCore)/yarr/YarrJITAssemblerOperations.in .
 
 KeywordLookup.h: KeywordLookupGenerator.py Keywords.table
 	$(PYTHON) $^ > $@

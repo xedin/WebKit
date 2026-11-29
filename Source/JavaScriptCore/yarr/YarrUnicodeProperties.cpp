@@ -27,6 +27,7 @@
 #include "YarrUnicodeProperties.h"
 
 #include "Yarr.h"
+#include "YarrInterpreterSwiftTypes.h"
 #include "YarrPattern.h"
 #include <wtf/text/WTFString.h>
 
@@ -73,7 +74,7 @@ struct HashTable {
 
 #include "UnicodePatternTables.h"
 
-std::optional<BuiltInCharacterClassID> unicodeMatchPropertyValue(WTF::String unicodePropertyName, WTF::String unicodePropertyValue)
+static std::optional<BuiltInCharacterClassID> unicodeMatchPropertyValue(WTF::String unicodePropertyName, WTF::String unicodePropertyValue)
 {
     int propertyIndex = -1;
 
@@ -90,7 +91,7 @@ std::optional<BuiltInCharacterClassID> unicodeMatchPropertyValue(WTF::String uni
     return std::optional<BuiltInCharacterClassID>(static_cast<BuiltInCharacterClassID>(static_cast<int>(BuiltInCharacterClassID::BaseUnicodePropertyID) + propertyIndex));
 }
 
-std::optional<BuiltInCharacterClassID> unicodeMatchProperty(WTF::String unicodePropertyValue, CompileMode compileMode)
+static std::optional<BuiltInCharacterClassID> unicodeMatchProperty(WTF::String unicodePropertyValue, CompileMode compileMode)
 {
     int propertyIndex = -1;
 
@@ -113,11 +114,51 @@ std::unique_ptr<CharacterClass> createUnicodeCharacterClassFor(BuiltInCharacterC
     return createCharacterClassFunctions[unicodePropertyIndex]();
 }
 
-bool characterClassMayContainStrings(BuiltInCharacterClassID unicodeClassID)
+NODELETE static bool characterClassMayContainStrings(BuiltInCharacterClassID unicodeClassID)
 {
     unsigned unicodePropertyIndex = static_cast<unsigned>(unicodeClassID) - static_cast<unsigned>(BuiltInCharacterClassID::BaseUnicodePropertyID);
 
     return unicodeCharacterClassMayContainStrings(unicodePropertyIndex);
+}
+
+// What YarrParser.swift asks of the tables above, over the same functions. The names are ASCII. A WTF::String made
+// from an empty span with no data is null, which HashTable::entry() cannot hash, so an empty name is the empty string.
+static WTF::String stringOfASCII(std::span<const uint8_t> characters)
+{
+    if (characters.empty())
+        return emptyString();
+    return WTF::String(WTF::latin1CharactersOfBytes(characters));
+}
+
+YarrPropertyMatch yarrUnicodeMatchProperty([[clang::noescape]] std::span<const uint8_t> name, bool unicodeSets)
+{
+    auto result = unicodeMatchProperty(stringOfASCII(name), unicodeSets ? CompileMode::UnicodeSets : CompileMode::Unicode);
+    if (!result)
+        return { false, 0 };
+    return { true, static_cast<unsigned>(result.value()) };
+}
+
+YarrPropertyMatch yarrUnicodeMatchPropertyValue([[clang::noescape]] std::span<const uint8_t> name, [[clang::noescape]] std::span<const uint8_t> value)
+{
+    auto result = unicodeMatchPropertyValue(stringOfASCII(name), stringOfASCII(value));
+    if (!result)
+        return { false, 0 };
+    return { true, static_cast<unsigned>(result.value()) };
+}
+
+int8_t yarrCharType(int32_t codePoint)
+{
+    return u_charType(codePoint);
+}
+
+unsigned unicodePropertyCharacterClassCount()
+{
+    return std::size(createCharacterClassFunctions);
+}
+
+bool yarrCharacterClassMayContainStrings(unsigned classID)
+{
+    return characterClassMayContainStrings(static_cast<BuiltInCharacterClassID>(classID));
 }
 
 } } // namespace JSC::Yarr

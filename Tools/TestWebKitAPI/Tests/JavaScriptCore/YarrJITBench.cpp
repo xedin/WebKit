@@ -25,6 +25,8 @@
 
 #include "config.h"
 
+#if ENABLE(YARR_JIT)
+
 #include "Helpers/Test.h"
 #include <JavaScriptCore/CCallHelpers.h>
 #include <JavaScriptCore/InitializeThreading.h>
@@ -34,17 +36,19 @@
 #include <JavaScriptCore/YarrErrorCode.h>
 #include <JavaScriptCore/YarrFlags.h>
 #include <JavaScriptCore/YarrJIT.h>
-#include <JavaScriptCore/YarrJITRegisters.h>
 #include <JavaScriptCore/YarrMatchingContextHolder.h>
 #include <JavaScriptCore/YarrPattern.h>
-#include <cstdio>
+#include <JavaScriptCore/YarrSyntaxChecker.h>
 #include <cstdlib>
 #include <iomanip>
 #include <wtf/HexNumber.h>
 #include <wtf/MonotonicTime.h>
-#include <wtf/text/MakeString.h>
 #include <wtf/text/StringBuilder.h>
 #include <wtf/text/WTFString.h>
+
+#if CPU(ARM64)
+#include <JavaScriptCore/YarrJITRegisters.h>
+#endif
 
 // Speed of the regular expression compiler (JavaScriptCore's Yarr parser, pattern compiler and JIT), one TEST per kind
 // of pattern. Each TEST calls the compiler's entry points directly: Yarr::YarrPattern and Yarr::jitCompile, which
@@ -54,16 +58,11 @@
 //
 // By default each TEST does one pass and checks a checksum of everything it observed: error codes, the reason a
 // pattern was not compiled, the inline stats of the match-only code, capture counts and the match positions of that
-// code on the probe subjects. The size of the code is not in it, since that depends on what the process compiled
-// before. The inline stats are those of ARM64 code, so the checksums are checked on that CPU only. With
+// code on the sample subjects. The size of the linked code is not in it, since that depends on what the process
+// compiled before. The inline stats are those of ARM64 code, so the checksums are checked on that CPU only. With
 // WEBKIT_RUN_BENCHMARKS=1 in the environment it then repeats the pass a fixed number of times and prints
 // "<Name>: <ms> ms <MB/s> MB/s checksum=<hex>", with the same checksum. MB/s counts the pattern source compiled, plus
 // the subject text scanned by the TESTs that scan. Nothing asserts on time.
-
-// YarrSyntaxChecker.h is not a private header of JavaScriptCore.
-namespace JSC::Yarr {
-ErrorCode checkSyntax(StringView pattern, StringView flags);
-}
 
 namespace TestWebKitAPI {
 
@@ -112,7 +111,7 @@ struct PatternSpec {
     OptionSet<Flags> flags;
 };
 
-enum class Probe : uint8_t {
+enum class MatchKind : uint8_t {
     // One match from offset 0 on each subject, compiling for captures.
     Captures,
     // The same through the entry that compiles a match-only version.
@@ -124,7 +123,7 @@ enum class Probe : uint8_t {
 struct Shape {
     Vector<PatternSpec> patterns;
     Vector<String> subjects;
-    Probe probe { Probe::Captures };
+    MatchKind matchKind { MatchKind::Captures };
 };
 
 static bool runsBenchmarks()
@@ -255,7 +254,7 @@ static void withFreshVM(Body&& body)
 
 // One pattern compiled by Yarr::jitCompile for one character size and execution mode, as the first match of a regular
 // expression does, and run on the subjects of that size. Adds what it observes to the checksum, if there is one.
-static void compileAndMatch(JSC::VM& vm, const PatternSpec& spec, const Vector<String>& subjects, bool wide, Probe probe, Checksum* checksum)
+static void compileAndMatch(JSC::VM& vm, const PatternSpec& spec, const Vector<String>& subjects, bool wide, MatchKind matchKind, Checksum* checksum)
 {
     using namespace JSC::Yarr;
 
@@ -269,16 +268,17 @@ static void compileAndMatch(JSC::VM& vm, const PatternSpec& spec, const Vector<S
     if (!sample)
         return;
 
-    auto mode = probe == Probe::MatchOnly ? ExecutionMode::MatchOnly : ExecutionMode::IncludeSubpatterns;
+    auto mode = matchKind == MatchKind::MatchOnly ? ExecutionMode::MatchOnly : ExecutionMode::IncludeSubpatterns;
     ErrorCode errorCode { };
     YarrPattern pattern(spec.pattern, spec.flags, errorCode, mode);
     if (checksum)
         checksum->add(static_cast<uint64_t>(errorCode));
-    if (errorCode != ErrorCode::NoError || pattern.containsUnsignedLengthPattern())
+    if (errorCode != ErrorCode::NoError || pattern.m_containsUnsignedLengthPattern)
         return;
 
     YarrCodeBlock codeBlock(nullptr);
-    jitCompile(pattern, spec.pattern, wide ? CharSize::Char16 : CharSize::Char8, StringView(*sample), &vm, codeBlock, mode);
+    // The compile adopts the model the YarrPattern just built, as a RegExp's compile adopts its creation's: one parse.
+    jitCompile(spec.pattern, spec.flags, wide ? CharSize::Char16 : CharSize::Char8, StringView(*sample), &vm, codeBlock, mode, pattern.m_model.get());
     bool hasCode = mode == ExecutionMode::MatchOnly
         ? (wide ? codeBlock.has16BitCodeMatchOnly() : codeBlock.has8BitCodeMatchOnly())
         : (wide ? codeBlock.has16BitCode() : codeBlock.has8BitCode());
@@ -311,7 +311,7 @@ static void compileAndMatch(JSC::VM& vm, const PatternSpec& spec, const Vector<S
         checksum->add(static_cast<uint32_t>(result.start));
         checksum->add(static_cast<uint32_t>(result.end));
         if (result && mode == ExecutionMode::IncludeSubpatterns) {
-            for (unsigned i = 0; i < pattern.offsetVectorBaseForNamedCaptures(); ++i)
+            for (unsigned i = 0; i < (pattern.m_numSubpatterns + 1) * 2; ++i)
                 checksum->add(static_cast<uint32_t>(output[i]));
         }
     };
@@ -319,7 +319,7 @@ static void compileAndMatch(JSC::VM& vm, const PatternSpec& spec, const Vector<S
     for (auto& subject : subjects) {
         if (subject.is8Bit() == wide)
             continue;
-        if (probe != Probe::Scan) {
+        if (matchKind != MatchKind::Scan) {
             observe(matchOnce(subject, 0));
             continue;
         }
@@ -338,8 +338,8 @@ static void compileAndMatch(JSC::VM& vm, const PatternSpec& spec, const Vector<S
 static void runRound(JSC::VM& vm, const Shape& shape, Checksum* checksum)
 {
     for (auto& spec : shape.patterns) {
-        compileAndMatch(vm, spec, shape.subjects, false, shape.probe, checksum);
-        compileAndMatch(vm, spec, shape.subjects, true, shape.probe, checksum);
+        compileAndMatch(vm, spec, shape.subjects, false, shape.matchKind, checksum);
+        compileAndMatch(vm, spec, shape.subjects, true, shape.matchKind, checksum);
     }
 }
 
@@ -359,7 +359,7 @@ static void runCompileBenchmark(ASCIILiteral name, Shape&& shape, unsigned round
     size_t bytesPerRound = 0;
     for (auto& spec : shape.patterns)
         bytesPerRound += byteLength(spec.pattern);
-    if (shape.probe == Probe::Scan) {
+    if (shape.matchKind == MatchKind::Scan) {
         size_t subjectBytes = 0;
         for (auto& subject : shape.subjects)
             subjectBytes += byteLength(subject);
@@ -459,7 +459,7 @@ static Vector<PatternSpec> realisticPatterns()
     };
 }
 
-static Vector<String> probeSubjects()
+static Vector<String> sampleSubjects()
 {
     return {
         "user.name+tag@example-host.co.uk"_s,
@@ -530,25 +530,36 @@ static Vector<PatternSpec> invalidPatterns()
 
 } // namespace
 
+// Does nothing: the time of a process that runs only this TEST is its start-up, which a timing of the others can subtract.
 TEST(YarrJITBench, StartUp)
 {
 }
 
 // Patterns pages compile, as the first match of each compiles it.
+static Shape compileRealisticShape()
+{
+    return { realisticPatterns(), sampleSubjects() };
+}
+
 TEST(YarrJITBench, CompileRealistic)
 {
-    runCompileBenchmark("CompileRealistic"_s, { realisticPatterns(), probeSubjects() }, 10000, 0x181812293ea13dbc);
+    runCompileBenchmark("CompileRealistic"_s, compileRealisticShape(), 10000, 0x181812293ea13dbc);
 }
 
 // The same patterns, each also under /u, /v and /iu, which change the character classes and the surrogate handling.
+static Shape compileRealisticUnicodeShape()
+{
+    return { allFlagCombinations(realisticPatterns()), sampleSubjects() };
+}
+
 TEST(YarrJITBench, CompileRealisticUnicode)
 {
-    runCompileBenchmark("CompileRealisticUnicode"_s, { allFlagCombinations(realisticPatterns()), probeSubjects() }, 2500, 0xeab62df8466cba9c);
+    runCompileBenchmark("CompileRealisticUnicode"_s, compileRealisticUnicodeShape(), 2500, 0xeab62df8466cba9c);
 }
 
 // A few generated patterns whose size is the point: a long alternation of words, a long sequence of groups, a class of
 // hundreds of ranges, and alternatives that share a prefix.
-TEST(YarrJITBench, CompileLarge)
+static Shape compileLargeShape()
 {
     Generator generator(21);
     auto syllables = WTF::toArray<ASCIILiteral>({ "ka"_s, "to"_s, "mi"_s, "ra"_s, "ne"_s, "so"_s, "lu"_s, "vi"_s, "da"_s, "po"_s });
@@ -587,11 +598,16 @@ TEST(YarrJITBench, CompileLarge)
         { shared.toString(), { } },
     };
     Vector<String> subjects { "kamira tolu 0x1f-ab foo7123 nesolu"_s, "no match at all in this subject"_s };
-    runCompileBenchmark("CompileLarge"_s, { WTF::move(patterns), WTF::move(subjects) }, 1500, 0xd0eabafbecacb49c);
+    return { WTF::move(patterns), WTF::move(subjects) };
+}
+
+TEST(YarrJITBench, CompileLarge)
+{
+    runCompileBenchmark("CompileLarge"_s, compileLargeShape(), 1500, 0xd0eabafbecacb49c);
 }
 
 // Class set operations, string literals and properties under the v flag, and the same properties under u.
-TEST(YarrJITBench, ClassSets)
+static Shape classSetsShape()
 {
     Vector<PatternSpec> patterns {
         { "[\\p{L}--[a-z]]+"_s, { Flags::UnicodeSets } },
@@ -610,11 +626,16 @@ TEST(YarrJITBench, ClassSets)
         { "[a-zA-Z\\u00C0-\\u024F\\u0370-\\u03FF\\u0400-\\u04FF]+"_s, { Flags::Unicode } },
     };
     Vector<String> subjects { utf8("Hello W\u00f6rld \u03a3\u03bf\u03c6\u03af\u03b1 12345 needle \U0001F600 1\uFE0F\u20E3"), utf8("abcabdaefg 3 \u0391\u0392\u0393") };
-    runCompileBenchmark("ClassSets"_s, { WTF::move(patterns), WTF::move(subjects) }, 60, 0xc05d7f3875e2d21b);
+    return { WTF::move(patterns), WTF::move(subjects) };
+}
+
+TEST(YarrJITBench, ClassSets)
+{
+    runCompileBenchmark("ClassSets"_s, classSetsShape(), 60, 0xc05d7f3875e2d21b);
 }
 
 // Case-insensitive matching where canonicalization is not the identity: Latin-1, Greek, Kelvin sign, long s, sharp s.
-TEST(YarrJITBench, CaseInsensitiveUnicode)
+static Shape caseInsensitiveUnicodeShape()
 {
     Vector<PatternSpec> patterns {
         { "stra\\u00dfe"_s, { Flags::IgnoreCase, Flags::Unicode } },
@@ -635,11 +656,16 @@ TEST(YarrJITBench, CaseInsensitiveUnicode)
         { "[a-zA-Z]+\\d*[\\u0100-\\u017f]"_s, { Flags::IgnoreCase, Flags::Unicode } },
     };
     Vector<String> subjects { utf8("Stra\u00dfe STRASSE \u212aelvin kelvin \u017f\u017fk \u03a3\u039f\u03a6\u038a\u0391 \U00010400\U00010428 caf\u00c9"), "hello world"_s };
-    runCompileBenchmark("CaseInsensitiveUnicode"_s, { WTF::move(patterns), WTF::move(subjects) }, 25000, 0x305f876b48ad79af);
+    return { WTF::move(patterns), WTF::move(subjects) };
+}
+
+TEST(YarrJITBench, CaseInsensitiveUnicode)
+{
+    runCompileBenchmark("CaseInsensitiveUnicode"_s, caseInsensitiveUnicodeShape(), 25000, 0x305f876b48ad79af);
 }
 
 // Named groups, duplicate names in alternatives, and named references.
-TEST(YarrJITBench, NamedGroups)
+static Shape namedGroupsShape()
 {
     Vector<PatternSpec> patterns {
         { "(?<year>\\d{4})-(?<month>\\d{2})-(?<day>\\d{2})"_s, { } },
@@ -653,7 +679,12 @@ TEST(YarrJITBench, NamedGroups)
         { "(?<x>a)(?<y>(?<z>b)c)?"_s, { Flags::HasIndices } },
     };
     Vector<String> subjects { "2026-10-24 and 10/24/2026 'quoted' xyzwvuts aa bb Jane Doe"_s, "https://host:80/path?x"_s };
-    runCompileBenchmark("NamedGroups"_s, { WTF::move(patterns), WTF::move(subjects) }, 45000, 0x4d067a457dcc31e5);
+    return { WTF::move(patterns), WTF::move(subjects) };
+}
+
+TEST(YarrJITBench, NamedGroups)
+{
+    runCompileBenchmark("NamedGroups"_s, namedGroupsShape(), 45000, 0x4d067a457dcc31e5);
 }
 
 // The syntax check the JavaScript parser makes of each regular expression literal.
@@ -733,11 +764,11 @@ static void compileInlinedTest(JSC::VM& vm, const PatternSpec& spec, Checksum* c
     YarrPattern pattern(spec.pattern, spec.flags, errorCode, ExecutionMode::MatchOnly);
     if (checksum)
         checksum->add(static_cast<uint64_t>(errorCode));
-    if (errorCode != ErrorCode::NoError || pattern.containsUnsignedLengthPattern())
+    if (errorCode != ErrorCode::NoError || pattern.m_containsUnsignedLengthPattern)
         return;
 
     YarrCodeBlock codeBlock(nullptr);
-    jitCompile(pattern, spec.pattern, CharSize::Char8, std::nullopt, &vm, codeBlock, ExecutionMode::MatchOnly);
+    jitCompile(spec.pattern, spec.flags, CharSize::Char8, std::nullopt, &vm, codeBlock, ExecutionMode::MatchOnly, pattern.m_model.get());
     auto& stats = codeBlock.get8BitInlineStats();
     bool canInline = !codeBlock.failureReason() && stats.canInline();
     if (checksum) {
@@ -767,16 +798,15 @@ static void compileInlinedTest(JSC::VM& vm, const PatternSpec& spec, Checksum* c
     jit.move(JSC::CCallHelpers::TrustedImm32(0), registers.index);
 
     YarrBoyerMooreData boyerMooreData;
-    jitCompileInlinedTest(nullptr, spec.pattern, spec.flags, CharSize::Char8, &vm, boyerMooreData, jit, registers, stats.stackSize());
+    jitCompileInlinedTest(spec.pattern, spec.flags, CharSize::Char8, &vm, boyerMooreData, jit, registers, stats.stackSize());
 
     JSC::LinkBuffer linkBuffer(jit, GLOBAL_THUNK_ID, JSC::LinkBuffer::Profile::YarrJIT);
     linkBuffer.finalizeCodeWithoutDisassembly<JSC::JITThunkPtrTag>("Yarr inline test benchmark"_s);
 #endif
 }
 
-TEST(YarrJITBench, InlineTestCompile)
+static Vector<PatternSpec> inlineTestPatterns()
 {
-    JSC::initialize();
     Vector<PatternSpec> patterns;
     for (auto source : WTF::toArray<ASCIILiteral>({
         "abc"_s, "[a-z]+\\d"_s, "^foo"_s, "\\d{3}-\\d{4}"_s, "(?:cat|dog)s?"_s, "\\bthe\\b"_s, "[aeiou]{2}"_s, "x+y"_s,
@@ -788,6 +818,13 @@ TEST(YarrJITBench, InlineTestCompile)
     patterns.append({ "^abc$"_s, { Flags::Multiline } });
     patterns.append({ "\\p{L}+"_s, { Flags::Unicode } });
     patterns.append({ "[\\u00e0-\\u00ff]x"_s, { Flags::IgnoreCase } });
+    return patterns;
+}
+
+TEST(YarrJITBench, InlineTestCompile)
+{
+    JSC::initialize();
+    auto patterns = inlineTestPatterns();
 
     auto runOnce = [&](JSC::VM& vm, Checksum* checksum) {
         for (auto& spec : patterns)
@@ -855,13 +892,18 @@ TEST(YarrJITBench, FirstCharacterBitmap)
 }
 
 // Patterns compiled and then run over text: compile time and the speed of the code it makes, together.
+static Shape realisticMixShape()
+{
+    return { realisticPatterns(), { proseText(31, 1500) }, MatchKind::Scan };
+}
+
 TEST(YarrJITBench, RealisticMix)
 {
-    runCompileBenchmark("RealisticMix"_s, { realisticPatterns(), { proseText(31, 1500) }, Probe::Scan }, 2500, 0xfd61b8df99752d2a);
+    runCompileBenchmark("RealisticMix"_s, realisticMixShape(), 2500, 0xfd61b8df99752d2a);
 }
 
 // Patterns with a non-Latin-1 character, compiled and run on 16-bit subjects, and on the 8-bit subjects that cannot match.
-TEST(YarrJITBench, Wide16)
+static Shape wide16Shape()
 {
     Vector<PatternSpec> patterns {
         { "\\u2603+"_s, { } },
@@ -882,12 +924,17 @@ TEST(YarrJITBench, Wide16)
         utf8("\u4e2d\u6587\u4e2d\u6587\u6587 \U0001F600\U0001F601 \u00e9\u00e9\u2603 \u0430\u0431\u0432\u0433"),
         utf8("latin one text only \u00e9"),
     };
-    runCompileBenchmark("Wide16"_s, { WTF::move(patterns), WTF::move(subjects) }, 70000, 0x51b62b9395c0b373);
+    return { WTF::move(patterns), WTF::move(subjects) };
+}
+
+TEST(YarrJITBench, Wide16)
+{
+    runCompileBenchmark("Wide16"_s, wide16Shape(), 70000, 0x51b62b9395c0b373);
 }
 
 // Patterns the Boyer-Moore search applies to: a long literal prefix or an alternation of literals no shorter than the
 // shortest, searched in a long subject that mostly lacks them.
-TEST(YarrJITBench, BoyerMoore)
+static Shape boyerMooreShape()
 {
     Vector<PatternSpec> patterns {
         { "needle in a haystack"_s, { } },
@@ -902,11 +949,16 @@ TEST(YarrJITBench, BoyerMoore)
         { "regular expression"_s, { Flags::Unicode } },
     };
     Vector<String> subjects { proseText(41, 4000), sixteenBit(proseText(42, 2000)) };
-    runCompileBenchmark("BoyerMoore"_s, { WTF::move(patterns), WTF::move(subjects), Probe::Scan }, 3700, 0xbe1e50f449fb5e27);
+    return { WTF::move(patterns), WTF::move(subjects), MatchKind::Scan };
+}
+
+TEST(YarrJITBench, BoyerMoore)
+{
+    runCompileBenchmark("BoyerMoore"_s, boyerMooreShape(), 3700, 0xbe1e50f449fb5e27);
 }
 
 // Back references, forward references, and lookarounds, which keep state across alternatives and backtrack into it.
-TEST(YarrJITBench, BackReferencesLookarounds)
+static Shape backReferencesLookaroundsShape()
 {
     Vector<PatternSpec> patterns {
         { "\\b(\\w+) \\1\\b"_s, { } },
@@ -926,11 +978,16 @@ TEST(YarrJITBench, BackReferencesLookarounds)
         { "(?<a>.)\\k<a>(?<=\\k<a>\\k<a>)"_s, { } },
     };
     Vector<String> subjects { proseText(51, 800) };
-    runCompileBenchmark("BackReferencesLookarounds"_s, { WTF::move(patterns), WTF::move(subjects), Probe::Scan }, 3800, 0x0a0b4cf082cab834);
+    return { WTF::move(patterns), WTF::move(subjects), MatchKind::Scan };
+}
+
+TEST(YarrJITBench, BackReferencesLookarounds)
+{
+    runCompileBenchmark("BackReferencesLookarounds"_s, backReferencesLookaroundsShape(), 3800, 0x0a0b4cf082cab834);
 }
 
 // Sticky and multiline flags, anchors, and the dot-all and has-indices variants.
-TEST(YarrJITBench, StickyMultiline)
+static Shape stickyMultilineShape()
 {
     Vector<PatternSpec> patterns {
         { "\\w+"_s, { Flags::Sticky } },
@@ -947,11 +1004,16 @@ TEST(YarrJITBench, StickyMultiline)
         { "(?:^|(?<=\\n))\\d+"_s, { Flags::Multiline, Flags::Unicode } },
     };
     Vector<String> subjects { proseText(61, 600) };
-    runCompileBenchmark("StickyMultiline"_s, { WTF::move(patterns), WTF::move(subjects), Probe::Scan }, 22000, 0x44a7852774997922);
+    return { WTF::move(patterns), WTF::move(subjects), MatchKind::Scan };
+}
+
+TEST(YarrJITBench, StickyMultiline)
+{
+    runCompileBenchmark("StickyMultiline"_s, stickyMultilineShape(), 22000, 0x44a7852774997922);
 }
 
 // Quantifier counts from small to the largest the parser accepts, fixed, bounded and open, on a literal, a class and a group.
-TEST(YarrJITBench, LargeQuantifiers)
+static Shape largeQuantifiersShape()
 {
     Vector<PatternSpec> patterns {
         { "a{10}"_s, { } },
@@ -973,13 +1035,23 @@ TEST(YarrJITBench, LargeQuantifiers)
         { "\\w{50}\\d{50}\\s{50}"_s, { Flags::Unicode } },
     };
     Vector<String> subjects { "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab"_s, "ababababab c"_s };
-    runCompileBenchmark("LargeQuantifiers"_s, { WTF::move(patterns), WTF::move(subjects) }, 55000, 0x8f68e4f7dac24846);
+    return { WTF::move(patterns), WTF::move(subjects) };
+}
+
+TEST(YarrJITBench, LargeQuantifiers)
+{
+    runCompileBenchmark("LargeQuantifiers"_s, largeQuantifiersShape(), 55000, 0x8f68e4f7dac24846);
 }
 
 // The compile through the match-only entry, which makes a different JIT code with no capture stores.
+static Shape matchOnlyShape()
+{
+    return { realisticPatterns(), sampleSubjects(), MatchKind::MatchOnly };
+}
+
 TEST(YarrJITBench, MatchOnly)
 {
-    runCompileBenchmark("MatchOnly"_s, { realisticPatterns(), probeSubjects(), Probe::MatchOnly }, 10000, 0x2675ee080986c341);
+    runCompileBenchmark("MatchOnly"_s, matchOnlyShape(), 10000, 0x2675ee080986c341);
 }
 
 // Patterns the parser rejects, each with the error it gives: the parser and the pattern compiler alone, for every code.
@@ -995,3 +1067,5 @@ TEST(YarrJITBench, ParseOnly)
 }
 
 } // namespace TestWebKitAPI
+
+#endif // ENABLE(YARR_JIT)

@@ -37,10 +37,14 @@
 #include <JavaScriptCore/YarrJIT.h>
 #endif
 
+namespace JSCSwift {
+class YarrKeptPattern;
+}
+
 namespace JSC {
 
 namespace Yarr {
-struct YarrPattern;
+struct YarrCreationMetadata;
 }
 
 struct RegExpRepresentation;
@@ -67,6 +71,7 @@ public:
 
     JS_EXPORT_PRIVATE static RegExp* create(VM&, const String& pattern, OptionSet<Yarr::Flags>);
     static void destroy(JSCell*);
+    ~RegExp();
     static size_t estimatedSize(JSCell*, VM&);
     DECLARE_VISIT_CHILDREN;
     JS_EXPORT_PRIVATE static void dumpToStream(const JSCell*, PrintStream&);
@@ -209,8 +214,10 @@ private:
     friend class RegExpCache;
     RegExp(VM&, const String&, OptionSet<Yarr::Flags>);
     void finishCreation(VM&);
+    std::unique_ptr<JSCSwift::YarrKeptPattern> parseForMetadata();
+    std::unique_ptr<JSCSwift::YarrKeptPattern> takeKeptPattern();
 
-    void updateMetadataFromPattern(Yarr::YarrPattern&);
+    void updateMetadataFromPattern(Yarr::YarrCreationMetadata&&, unsigned numDuplicateNamedCaptureGroups);
 
     static RegExp* createWithoutCaching(VM&, const String&, OptionSet<Yarr::Flags>);
 
@@ -257,11 +264,19 @@ private:
     Yarr::ErrorCode m_constructionErrorCode { Yarr::ErrorCode::NoError };
     unsigned m_numSubpatterns { 0 };
     unsigned m_minimumSize { 0 };
+    // The creation parse's figures, which the JIT compiles read.
+    unsigned m_patternMinimumSize { 0 };
+    bool m_containsUnsignedLengthPattern { false };
+    // A creation that ran out of stack read no metadata, so the next compile reads it.
+    bool m_needsMetadata { false };
     std::unique_ptr<Yarr::BytecodePattern> m_regExpBytecode;
 #if ENABLE(YARR_JIT)
     std::unique_ptr<Yarr::YarrCodeBlock> m_regExpJITCode;
 #endif
     std::unique_ptr<RareData> m_rareData;
+    // The creation's parsed pattern, for the first compile in any mode. Read under cellLock or by the cell's sole
+    // owner.
+    std::unique_ptr<JSCSwift::YarrKeptPattern> m_keptPattern;
     FixedVector<int> m_ovector;
     mutable ThreadSafeLazyUniquePtr<const WTF::BitSet<256>> m_firstCharacterBitmap;
 #if ENABLE(REGEXP_TRACING)

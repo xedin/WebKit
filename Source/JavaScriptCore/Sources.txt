@@ -1301,6 +1301,8 @@ yarr/YarrErrorCode.cpp
 yarr/YarrFlags.cpp
 yarr/YarrInterpreter.cpp
 yarr/YarrJIT.cpp
+yarr/YarrJITSwiftAssembler.cpp @no-unify
+yarr/YarrJITTestEntries.cpp @no-unify
 yarr/YarrPattern.cpp
 yarr/YarrSyntaxChecker.cpp
 yarr/YarrUnicodeProperties.cpp

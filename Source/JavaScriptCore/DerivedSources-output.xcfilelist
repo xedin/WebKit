@@ -113,6 +113,10 @@ $(BUILT_PRODUCTS_DIR)/DerivedSources/JavaScriptCore/WebAssemblyTableConstructor.
 $(BUILT_PRODUCTS_DIR)/DerivedSources/JavaScriptCore/WebAssemblyTablePrototype.lut.h
 $(BUILT_PRODUCTS_DIR)/DerivedSources/JavaScriptCore/WebAssemblyTagConstructor.lut.h
 $(BUILT_PRODUCTS_DIR)/DerivedSources/JavaScriptCore/WebAssemblyTagPrototype.lut.h
+$(BUILT_PRODUCTS_DIR)/DerivedSources/JavaScriptCore/YarrJITAssemblerOperations.cpp
+$(BUILT_PRODUCTS_DIR)/DerivedSources/JavaScriptCore/YarrJITAssemblerOperations.h
+$(BUILT_PRODUCTS_DIR)/DerivedSources/JavaScriptCore/YarrJITAssemblerPrivateOperations.h
+$(BUILT_PRODUCTS_DIR)/DerivedSources/JavaScriptCore/YarrJITContextOperations.swift
 $(BUILT_PRODUCTS_DIR)/DerivedSources/JavaScriptCore/inspector/InspectorAlternateBackendDispatchers.h
 $(BUILT_PRODUCTS_DIR)/DerivedSources/JavaScriptCore/inspector/InspectorBackendCommands.js
 $(BUILT_PRODUCTS_DIR)/DerivedSources/JavaScriptCore/inspector/InspectorBackendDispatchers.cpp

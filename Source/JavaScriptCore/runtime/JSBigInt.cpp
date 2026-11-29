@@ -50,6 +50,7 @@
 
 #include "BigIntObject.h"
 #include "JSCJSValueInlines.h"
+#include "JSCSwiftInlines.h"
 #include "JSObjectInlines.h"
 #include "MathCommon.h"
 #include "ParseInt.h"
@@ -58,10 +59,6 @@
 #include <wtf/Hasher.h>
 #include <wtf/Int128.h>
 #include <wtf/MathExtras.h>
-
-#include "JSBigIntSwiftDigits.h"
-#include "YarrInterpreterSwiftTypes.h"
-#include "JSCSwift-Swift.h"
 
 WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
 

@@ -2,6 +2,8 @@
 module JSCSwiftBoundary {
     header "runtime/JSBigIntSwiftDigits.h"
     header "yarr/YarrInterpreterSwiftTypes.h"
+    header "yarr/YarrJITTrapStepCase.h"
+    header "yarr/YarrJITSwiftAssembler.h"
     requires cplusplus
     export *
 }

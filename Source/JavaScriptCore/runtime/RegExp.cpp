@@ -23,6 +23,7 @@
 #include "config.h"
 #include "RegExp.h"
 
+#include "JSCSwiftInlines.h"
 #include "Lexer.h"
 #include "RegExpCache.h"
 #include "RegExpInlines.h"
@@ -160,16 +161,20 @@ RegExp::RegExp(VM& vm, const String& patternString, OptionSet<Yarr::Flags> flags
     ASSERT(m_flags != Yarr::Flags::DeletedValue);
 }
 
+RegExp::~RegExp() = default;
+
 void RegExp::finishCreation(VM& vm)
 {
     Base::finishCreation(vm);
-    Yarr::YarrPattern pattern(m_patternString, m_flags, m_constructionErrorCode);
-    if (!isValid()) {
+    m_keptPattern = parseForMetadata();
+    if (!m_keptPattern) {
+        // A soft error (the stack ran out) is cleared by the first exec, and the next compile parses again, as a
+        // successful creation would have.
+        m_needsMetadata = !hasHardError(m_constructionErrorCode);
         m_state = ParseError;
         return;
     }
-
-    updateMetadataFromPattern(pattern);
+    Yarr::dumpCompiledPattern(m_patternString, m_flags, Yarr::ExecutionMode::IncludeSubpatterns);
 
     unsigned offsetVectorSize = offsetVectorBaseForNamedCaptures();
     if (hasNamedCaptures())
@@ -177,15 +182,44 @@ void RegExp::finishCreation(VM& vm)
     m_ovector = FixedVector<int>(offsetVectorSize);
 }
 
-void RegExp::updateMetadataFromPattern(Yarr::YarrPattern& pattern)
+// Parses the pattern for RegExp's metadata (Yarr::YarrCreationMetadata). Returns the parsed model for the first
+// compile, or null, with m_constructionErrorCode set, when the pattern has an error.
+std::unique_ptr<JSCSwift::YarrKeptPattern> RegExp::parseForMetadata()
+{
+    bool allowRegExpBufferBoundaries = Options::useRegExpBufferBoundaries();
+    auto keptPattern = JSCSwift::YarrKeptPattern::init();
+    auto creation = m_patternString.is8Bit()
+        ? JSCSwift::yarrCreationMetadata8(bytesOfLatin1Characters(m_patternString.span8()), m_flags.toRaw(), allowRegExpBufferBoundaries, keptPattern)
+        : JSCSwift::yarrCreationMetadata16(m_patternString.span16(), m_flags.toRaw(), allowRegExpBufferBoundaries, keptPattern);
+    m_constructionErrorCode = Yarr::errorCodeFromSwift(creation.scalars.errorCode);
+    if (!isValid())
+        return nullptr;
+
+    RELEASE_ASSERT(creation.specificPattern <= static_cast<uint32_t>(Yarr::SpecificPattern::OptionalCRThenLF));
+    m_specificPattern = static_cast<Yarr::SpecificPattern>(creation.specificPattern);
+    m_numSubpatterns = creation.scalars.numSubpatterns;
+    if (!creation.words.empty())
+        updateMetadataFromPattern(Yarr::decodeCreationMetadata(std::span<const uint32_t> { creation.words }), creation.scalars.numDuplicateNamedCaptureGroups);
+    RELEASE_ASSERT(!creation.scalars.numDuplicateNamedCaptureGroups || hasNamedCaptures());
+    m_patternMinimumSize = creation.scalars.minimumSize;
+    m_containsUnsignedLengthPattern = creation.scalars.containsUnsignedLengthPattern;
+    m_needsMetadata = false;
+    return makeUniqueWithoutFastMallocCheck<JSCSwift::YarrKeptPattern>(WTF::move(keptPattern));
+}
+
+// The creation's model, for the first compile in any mode. It dies at the caller's scope exit on every path, which
+// returns its bytes to the kept models' budget. Only the unique_ptr moves: a copy would be another reference to it.
+std::unique_ptr<JSCSwift::YarrKeptPattern> RegExp::takeKeptPattern()
+{
+    return std::exchange(m_keptPattern, nullptr);
+}
+
+void RegExp::updateMetadataFromPattern(Yarr::YarrCreationMetadata&& pattern, unsigned numDuplicateNamedCaptureGroups)
 {
     m_atom = WTF::move(pattern.m_atom);
-    m_specificPattern = pattern.m_specificPattern;
-
-    m_numSubpatterns = pattern.m_numSubpatterns;
     if (!pattern.m_captureGroupNames.isEmpty() || !pattern.m_namedGroupToParenIndices.isEmpty()) {
         auto rareData = makeUnique<RareData>();
-        rareData->m_numDuplicateNamedCaptureGroups = pattern.m_numDuplicateNamedCaptureGroups;
+        rareData->m_numDuplicateNamedCaptureGroups = numDuplicateNamedCaptureGroups;
         rareData->m_captureGroupNames = FixedVector<AtomString>::map(pattern.m_captureGroupNames, [](auto& name) {
             return AtomString { name };
         });
@@ -273,26 +307,33 @@ RegExp* RegExp::create(VM& vm, const String& patternString, OptionSet<Yarr::Flag
 }
 
 
-static std::unique_ptr<Yarr::BytecodePattern> byteCodeCompilePattern(VM*, Yarr::YarrPattern& pattern, Yarr::ErrorCode& errorCode)
+// The bytecode, from the model `kept` holds (the creation's, or the one a failed JIT compile left) when an
+// IncludeSubpatterns compile can use it, else from a new parse; the metadata stays the creation's. `kept` holds nothing
+// afterwards. A failed byte compile leaves minimumSize unchanged, so a RegExp in ParseError keeps the minimum size that
+// lets matchInline reach its throw on every later exec.
+static std::unique_ptr<Yarr::BytecodePattern> byteCodeCompilePattern(const String& patternString, OptionSet<Yarr::Flags> flags, JSCSwift::YarrKeptPattern* kept, Yarr::ErrorCode& errorCode, unsigned& minimumSize)
 {
-    return Yarr::byteCompile(pattern, errorCode);
+    auto noKeptModel = JSCSwift::YarrKeptPattern::init();
+    Yarr::YarrPattern pattern(patternString, flags, errorCode, kept ? *kept : noKeptModel);
+    if (hasError(errorCode))
+        return nullptr;
+    auto bytecode = Yarr::byteCompile(pattern, errorCode);
+    if (bytecode)
+        minimumSize = pattern.m_minimumSize;
+    return bytecode;
 }
 
-void RegExp::byteCodeCompileIfNecessary(VM* vm)
+void RegExp::byteCodeCompileIfNecessary(VM*)
 {
     Locker locker { cellLock() };
+    auto kept = takeKeptPattern();
 
     if (m_regExpBytecode)
         return;
 
-    Yarr::YarrPattern pattern(m_patternString, m_flags, m_constructionErrorCode);
-    if (hasError(m_constructionErrorCode)) {
-        m_state = ParseError;
-        return;
-    }
-    updateMetadataFromPattern(pattern);
-
-    m_regExpBytecode = byteCodeCompilePattern(vm, pattern, m_constructionErrorCode);
+    unsigned minimumSize = 0;
+    Yarr::dumpCompiledPattern(m_patternString, m_flags, Yarr::ExecutionMode::IncludeSubpatterns);
+    m_regExpBytecode = byteCodeCompilePattern(m_patternString, m_flags, kept.get(), m_constructionErrorCode, minimumSize);
     if (!m_regExpBytecode) {
         m_state = ParseError;
         return;
@@ -302,13 +343,17 @@ void RegExp::byteCodeCompileIfNecessary(VM* vm)
 void RegExp::compile(VM* vm, Yarr::CharSize charSize, std::optional<StringView> sampleString)
 {
     Locker locker { cellLock() };
-    
-    Yarr::YarrPattern pattern(m_patternString, m_flags, m_constructionErrorCode);
-    if (hasError(m_constructionErrorCode)) {
+    auto kept = takeKeptPattern();
+    if (m_needsMetadata)
+        kept = parseForMetadata();
+    if (!isValid()) {
         m_state = ParseError;
         return;
     }
-    updateMetadataFromPattern(pattern);
+    Yarr::dumpCompiledPattern(m_patternString, m_flags, Yarr::ExecutionMode::IncludeSubpatterns);
+    // The JIT compile's holder, which the fallback byte-compiles from: a failed compile leaves its model here, with the
+    // changes its op list made to the pattern (YarrJITGenerator.finish).
+    auto holder = kept ? *kept : JSCSwift::YarrKeptPattern::init();
 
     if (!hasCode()) {
         ASSERT(m_state == NotCompiled);
@@ -317,12 +362,19 @@ void RegExp::compile(VM* vm, Yarr::CharSize charSize, std::optional<StringView> 
     }
 
 #if ENABLE(YARR_JIT)
-    if (!pattern.containsUnsignedLengthPattern() && Options::useRegExpJIT()) {
+    if (!m_containsUnsignedLengthPattern && Options::useRegExpJIT()) {
         auto& jitCode = ensureRegExpJITCode();
-        Yarr::jitCompile(pattern, m_patternString, charSize, sampleString, vm, jitCode, Yarr::ExecutionMode::IncludeSubpatterns);
+        // A parse error means the parse ran out of stack (there was no kept model to use). jitCode records no
+        // failure reason, so the compile after the throw can still JIT.
+        auto errorCode = Yarr::jitCompile(m_patternString, m_flags, charSize, sampleString, vm, jitCode, Yarr::ExecutionMode::IncludeSubpatterns, &holder);
+        if (Yarr::hasError(errorCode)) {
+            m_constructionErrorCode = errorCode;
+            m_state = ParseError;
+            return;
+        }
         if (!jitCode.failureReason()) {
             m_state = JITCode;
-            m_minimumSize = pattern.m_body->m_minimumSize;
+            m_minimumSize = m_patternMinimumSize;
             return;
         }
     }
@@ -334,12 +386,11 @@ void RegExp::compile(VM* vm, Yarr::CharSize charSize, std::optional<StringView> 
     dataLogLnIf(Options::dumpCompiledRegExpPatterns(), "Can't JIT this regular expression: \"/", m_patternString, "/\"");
 
     m_state = ByteCode;
-    m_regExpBytecode = byteCodeCompilePattern(vm, pattern, m_constructionErrorCode);
+    m_regExpBytecode = byteCodeCompilePattern(m_patternString, m_flags, &holder, m_constructionErrorCode, m_minimumSize);
     if (!m_regExpBytecode) {
         m_state = ParseError;
         return;
     }
-    m_minimumSize = pattern.m_body->m_minimumSize;
 }
 
 const WTF::BitSet<256>* RegExp::firstCharacterBitmap(FirstCharacterFilterPosition position)
@@ -384,13 +435,14 @@ bool RegExp::matchConcurrently(
 void RegExp::compileMatchOnly(VM* vm, Yarr::CharSize charSize, std::optional<StringView> sampleString)
 {
     Locker locker { cellLock() };
-
-    Yarr::YarrPattern pattern(m_patternString, m_flags, m_constructionErrorCode, Yarr::ExecutionMode::MatchOnly);
-    if (hasError(m_constructionErrorCode)) {
+    auto kept = takeKeptPattern();
+    if (m_needsMetadata)
+        kept = parseForMetadata();
+    if (!isValid()) {
         m_state = ParseError;
         return;
     }
-    updateMetadataFromPattern(pattern);
+    Yarr::dumpCompiledPattern(m_patternString, m_flags, Yarr::ExecutionMode::MatchOnly);
 
     if (!hasCode()) {
         ASSERT(m_state == NotCompiled);
@@ -399,12 +451,19 @@ void RegExp::compileMatchOnly(VM* vm, Yarr::CharSize charSize, std::optional<Str
     }
 
 #if ENABLE(YARR_JIT)
-    if (!pattern.containsUnsignedLengthPattern() && Options::useRegExpJIT()) {
+    if (!m_containsUnsignedLengthPattern && Options::useRegExpJIT()) {
         auto& jitCode = ensureRegExpJITCode();
-        Yarr::jitCompile(pattern, m_patternString, charSize, sampleString, vm, jitCode, Yarr::ExecutionMode::MatchOnly);
+        // A parse error means the parse ran out of stack (there was no kept model to use). jitCode records no
+        // failure reason, so the compile after the throw can still JIT.
+        auto errorCode = Yarr::jitCompile(m_patternString, m_flags, charSize, sampleString, vm, jitCode, Yarr::ExecutionMode::MatchOnly, kept.get());
+        if (Yarr::hasError(errorCode)) {
+            m_constructionErrorCode = errorCode;
+            m_state = ParseError;
+            return;
+        }
         if (!jitCode.failureReason()) {
             m_state = JITCode;
-            m_minimumSize = pattern.m_body->m_minimumSize;
+            m_minimumSize = m_patternMinimumSize;
             return;
         }
     }
@@ -417,20 +476,15 @@ void RegExp::compileMatchOnly(VM* vm, Yarr::CharSize charSize, std::optional<Str
 
     m_state = ByteCode;
     // m_regExpBytecode is shared with capture-observing operations (exec/match) and the Yarr
-    // interpreter has no StringList fast path, so compile it from a capture-complete pattern rather
-    // than the match-only one above, whose capturing fixed-string alternations may have been
-    // flattened (dropping their subpatterns) for the JIT.
-    Yarr::YarrPattern bytecodePattern(m_patternString, m_flags, m_constructionErrorCode, Yarr::ExecutionMode::IncludeSubpatterns);
-    if (hasError(m_constructionErrorCode)) {
-        m_state = ParseError;
-        return;
-    }
-    m_regExpBytecode = byteCodeCompilePattern(vm, bytecodePattern, m_constructionErrorCode);
+    // interpreter has no StringList fast path, so it is compiled from a capture-complete pattern
+    // (byteCodeCompilePattern's is IncludeSubpatterns), never a match-only one, whose capturing
+    // fixed-string alternations may be flattened (dropping their subpatterns) for the JIT.
+    Yarr::dumpCompiledPattern(m_patternString, m_flags, Yarr::ExecutionMode::IncludeSubpatterns);
+    m_regExpBytecode = byteCodeCompilePattern(m_patternString, m_flags, kept.get(), m_constructionErrorCode, m_minimumSize);
     if (!m_regExpBytecode) {
         m_state = ParseError;
         return;
     }
-    m_minimumSize = bytecodePattern.m_body->m_minimumSize;
 }
 
 MatchResult RegExp::match(JSGlobalObject* globalObject, StringView s, unsigned startOffset)
@@ -454,7 +508,9 @@ bool RegExp::matchConcurrently(VM& vm, StringView s, unsigned startOffset, Match
 void RegExp::deleteCode()
 {
     Locker locker { cellLock() };
-    
+    // Before the early return: a RegExp that was never compiled has no code and may still keep its model.
+    m_keptPattern = nullptr;
+
     if (!hasCode())
         return;
     m_state = NotCompiled;

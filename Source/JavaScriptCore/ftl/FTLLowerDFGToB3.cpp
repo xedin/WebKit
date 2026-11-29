@@ -20280,7 +20280,6 @@ IGNORE_CLANG_WARNINGS_END
             argument = lowJSValue(m_node->child3());
 
         auto vm = &this->vm();
-        auto stackChecker = &m_graph.m_stackChecker;
 
         if (!haveStringArg) {
             LBasicBlock isCellCase = m_out.newBlock();
@@ -20351,7 +20350,7 @@ IGNORE_CLANG_WARNINGS_END
                 yarrRegisters.returnRegister = returnGPR;
                 yarrRegisters.returnRegister2 = return2GPR;
 
-                Yarr::jitCompileInlinedTest(stackChecker, regExp->pattern(), regExp->flags(), Yarr::CharSize::Char8, vm, commonData->m_boyerMooreData, jit, yarrRegisters, alignedFrameSize);
+                Yarr::jitCompileInlinedTest(regExp->pattern(), regExp->flags(), Yarr::CharSize::Char8, vm, commonData->m_boyerMooreData, jit, yarrRegisters, alignedFrameSize);
 
                 CCallHelpers::JumpList done;
 

@@ -1,0 +1,153 @@
+# The MacroAssembler operations the Swift Yarr JIT emits, one per line: the assembler's forwarders are generated from
+# this list by generateYarrJITAssemblerFacade.py (DerivedSources). It is every MacroAssembler/CCallHelpers overload
+# YarrJIT.cpp's generator calls (read from clang's AST of YarrJIT.cpp for arm64 and x86_64), except label() and
+# jump(Label) (handles, YarrJITSwiftAssembler.h), comment (debug output), probeDebug (traceExecution), addLinkTask
+# (patch records), emitSave/RestoreCalleeSavesFor (the C++ entry's RegisterAtOffsetList), emitFunctionPrologue/Epilogue
+# and ret (the frame that saves the link register a thunk call needs, YarrJITSwiftAssembler.h), nearCallThunk (a VM
+# thunk) and the ExtendedAddress forms, whose offset is a raw table address: Swift names the table instead
+# (YarrJITSwiftAssembler.h).
+# Columns, separated by '|':
+#   Swift name | CCallHelpers member | result kind | arguments, each kind:name [| architecture, if called only there]
+# The Swift name is the member's where the Swift parameter types tell the overloads apart; it keeps the operand kinds
+# (move32Imm, addPtrImmPtrReg) where an integer literal would fit two of them, and for every Imm32 (Blinded).
+# Result kinds: void; jump (a Jump, handed to Swift as its encoded bits); dataLabelPtr (a DataLabelPtr, as its offset);
+# bool (a query of the assembler that emits nothing).
+# Argument kinds: reg (RegisterID), fpreg (FPRegisterID), imm32 (TrustedImm32), blindedImm32 (Imm32), imm64
+# (TrustedImm64), immPtr (TrustedImmPtr), address (Address: base, offset), baseIndex (BaseIndex: base, index, scale,
+# offset; one YarrJITBaseIndex in Swift), postIndexAddress (base, index), relCond (RelationalCondition), resCond
+# (ResultCondition), simd (SIMDInfo: lane, sign mode), v128 (v128_t: low, high), lane8 (a uint8_t lane immediate),
+# backtrackTag (YarrBacktrackPtrTag, no argument). A defaulted argument the generator omits is omitted here.
+# The generator emits mechanical forwarders only; every check is in YarrJITSwiftAssembler.h/.cpp.
+move32Imm | move | void | imm32:imm reg:dest
+move | move | void | reg:src reg:dest
+add32 | add32 | void | imm32:imm reg:dest
+add32 | add32 | void | reg:src reg:dest
+sub32 | sub32 | void | imm32:imm reg:dest
+and32 | and32 | void | imm32:imm reg:dest
+or32 | or32 | void | imm32:imm reg:dest
+load8 | load8 | void | baseIndex:address reg:dest
+load16 | load16 | void | baseIndex:address reg:dest
+store32 | store32 | void | imm32:imm address:address
+store32 | store32 | void | reg:src address:address
+storePtr | storePtr | void | reg:src address:address
+loadPtr | loadPtr | void | address:address reg:dest
+branch32 | branch32 | jump | relCond:cond reg:left imm32:right
+branch32 | branch32 | jump | relCond:cond reg:left reg:right
+branchTest32 | branchTest32 | jump | resCond:cond reg:reg imm32:mask
+jump | jump | jump |
+storePtrWithPatch | storePtrWithPatch | dataLabelPtr | immPtr:imm address:address
+add32BlindedImmReg | add32 | void | blindedImm32:imm reg:dest
+add32BlindedImmRegReg | add32 | void | blindedImm32:imm reg:src reg:dest
+add32 | add32 | void | imm32:imm reg:src reg:dest
+add32 | add32 | void | reg:src1 reg:src2 reg:dest | arm64
+add64 | add64 | void | imm32:imm reg:src reg:dest
+add64 | add64 | void | reg:src1 reg:src2 reg:dest
+addPtrImmPtrReg | addPtr | void | immPtr:imm reg:dest
+addPtrImmPtrRegReg | addPtr | void | immPtr:imm reg:src reg:dest
+addPtrImmReg | addPtr | void | imm32:imm reg:dest
+addPtrImmRegReg | addPtr | void | imm32:imm reg:src reg:dest
+and32BlindedImmReg | and32 | void | blindedImm32:imm reg:dest
+and32 | and32 | void | imm32:imm reg:src reg:dest
+and32AndSetFlags | and32AndSetFlags | void | imm32:imm reg:src reg:dest | arm64
+and64 | and64 | void | imm64:imm reg:dest
+branch | branch | jump | resCond:cond | arm64
+branch32 | branch32 | jump | relCond:cond address:left imm32:right
+branch32BlindedImmReg | branch32 | jump | relCond:cond blindedImm32:left reg:right
+branch32 | branch32 | jump | relCond:cond imm32:left reg:right
+branch32 | branch32 | jump | relCond:cond reg:left address:right
+branch32RegBlindedImm | branch32 | jump | relCond:cond reg:left blindedImm32:right
+branch64 | branch64 | jump | relCond:cond reg:left imm64:right
+branchOnFlags | branchOnFlags | jump | relCond:cond | arm64
+branchPtr | branchPtr | jump | relCond:cond address:left reg:right
+branchPtr | branchPtr | jump | relCond:cond reg:left reg:right
+branchSub32 | branchSub32 | jump | resCond:cond imm32:imm reg:dest
+branchSub32 | branchSub32 | jump | resCond:cond reg:src imm32:imm reg:dest
+branchTest128 | branchTest128 | jump | resCond:cond fpreg:vector | x86_64
+branchTest32 | branchTest32 | jump | resCond:cond reg:reg
+branchTest64 | branchTest64 | jump | resCond:cond reg:reg | arm64
+branchTest64RegImm | branchTest64 | jump | resCond:cond reg:reg imm32:mask | arm64
+branchTest64RegImm64 | branchTest64 | jump | resCond:cond reg:reg imm64:mask
+branchTestBit64 | branchTestBit64 | jump | resCond:cond reg:reg reg:bit | x86_64
+branchTestPtr | branchTestPtr | jump | resCond:cond reg:reg
+compare32 | compare32 | void | relCond:cond reg:src imm32:imm reg:dest
+compareConditionallyOnFlags32 | compareConditionallyOnFlags32 | void | reg:left imm32:right imm32:nzcv relCond:cond | arm64
+compareIntegerVector | compareIntegerVector | void | relCond:cond simd:simdInfo fpreg:src1 fpreg:src2 fpreg:dest
+compareOnFlags32 | compareOnFlags32 | void | reg:left imm32:right | arm64
+countLeadingZeros64 | countLeadingZeros64 | void | reg:src reg:dest | arm64
+countTrailingZeros32 | countTrailingZeros32 | void | reg:src reg:dest | x86_64
+extractUnsignedBitfield32 | extractUnsignedBitfield32 | void | reg:src imm32:lsb imm32:width reg:dest | arm64
+farJump | farJump | void | address:address backtrackTag:tag
+getEffectiveAddress | getEffectiveAddress | void | baseIndex:address reg:dest
+insertBitField32 | insertBitField32 | void | reg:src imm32:lsb imm32:width reg:dest | arm64
+load16Unaligned | load16Unaligned | void | address:address reg:dest
+load16Unaligned | load16Unaligned | void | baseIndex:address reg:dest
+load32 | load32 | void | address:address reg:dest
+load32 | load32 | void | baseIndex:address reg:dest | arm64
+load32WithUnalignedHalfWords | load32WithUnalignedHalfWords | void | baseIndex:address reg:dest
+load64 | load64 | void | baseIndex:address reg:dest
+loadPair32AddressRegReg | loadPair32 | void | address:address reg:dest1 reg:dest2
+loadPair32RegImmRegReg | loadPair32 | void | reg:src imm32:offset reg:dest1 reg:dest2
+loadPair32 | loadPair32 | void | reg:src reg:dest1 reg:dest2
+loadVector | loadVector | void | address:address fpreg:dest
+loadVector | loadVector | void | baseIndex:address fpreg:dest
+lshift32 | lshift32 | void | imm32:imm reg:dest
+lshift64 | lshift64 | void | imm32:imm reg:src reg:dest
+moveImmPtrReg | move | void | immPtr:imm reg:dest
+move128ToVector | move128ToVector | void | v128:value fpreg:dest
+move64ToDouble | move64ToDouble | void | imm64:imm fpreg:dest | arm64
+moveDoubleTo64 | moveDoubleTo64 | void | fpreg:src reg:dest | arm64
+moveVector | moveVector | void | fpreg:src fpreg:dest
+or32BlindedImmReg | or32 | void | blindedImm32:imm reg:dest
+or64 | or64 | void | imm64:imm reg:dest
+reverseBits64 | reverseBits64 | void | reg:src reg:dest | arm64
+store64 | store64 | void | imm64:imm address:address
+storePair32RegRegAddress | storePair32 | void | reg:src1 reg:src2 address:address
+storePair32RegRegRegImm | storePair32 | void | reg:src1 reg:src2 reg:dest imm32:offset
+storePtrImmAddress | storePtr | void | imm32:imm address:address
+storePtrImmPtrAddress | storePtr | void | immPtr:imm address:address
+sub32BlindedImmReg | sub32 | void | blindedImm32:imm reg:dest
+sub32RegBlindedImmReg | sub32 | void | reg:src blindedImm32:imm reg:dest
+sub32 | sub32 | void | reg:src imm32:imm reg:dest
+sub32 | sub32 | void | reg:src reg:dest
+subPtrImmPtrReg | subPtr | void | immPtr:imm reg:dest
+subPtrImmReg | subPtr | void | imm32:imm reg:dest
+subPtr | subPtr | void | reg:src imm32:imm reg:dest
+supportsAVX | supportsAVX | bool | | x86_64
+swapRegReg | swap | void | reg:reg1 reg:reg2
+tagReturnAddress | tagReturnAddress | void |
+transfer32 | transfer32 | void | address:src address:dest
+transfer64AddressAddress | transfer64 | void | address:src address:dest
+transfer64PostIndexPostIndex | transfer64 | void | postIndexAddress:src postIndexAddress:dest | arm64
+transferPair64 | transferPair64 | void | postIndexAddress:src postIndexAddress:dest | arm64
+transferPtr | transferPtr | void | address:src address:dest
+urshift32 | urshift32 | void | reg:src imm32:imm reg:dest
+urshift64 | urshift64 | void | imm32:imm reg:dest | arm64
+urshift64 | urshift64 | void | reg:src reg:dest | arm64
+urshift64 | urshift64 | void | reg:src1 reg:src2 reg:dest | arm64
+vectorAnd | vectorAnd | void | simd:simdInfo fpreg:src1 fpreg:src2 fpreg:dest
+vectorBitmask | vectorBitmask | void | simd:simdInfo fpreg:vector reg:dest fpreg:scratch | x86_64
+vectorOr | vectorOr | void | simd:simdInfo fpreg:src1 fpreg:src2 fpreg:dest
+vectorShrnInt8 | vectorShrnInt8 | void | fpreg:src lane8:shift fpreg:dest | arm64
+vectorSwizzle | vectorSwizzle | void | fpreg:src fpreg:indices fpreg:dest
+vectorSwizzle2 | vectorSwizzle2 | void | fpreg:src1 fpreg:src2 fpreg:indices fpreg:dest | arm64
+vectorTest | vectorTest | void | simd:simdInfo fpreg:src1 fpreg:src2 fpreg:dest | arm64
+vectorUshr8 | vectorUshr8 | void | simd:simdInfo fpreg:src imm32:shift fpreg:dest | x86_64
+vectorUshrInt8 | vectorUshrInt8 | void | fpreg:src lane8:shift fpreg:dest | arm64
+zeroExtend16To32 | zeroExtend16To32 | void | reg:src reg:dest
+# The private rows: 'private' before the Swift name. Declared after `private:` (the generated
+# YarrJITAssemblerPrivateOperations.h), so Swift reaches them only from YarrJITContext.swift. Each may take the kinds
+# of the generator's PRIVATE_ARGUMENTS, which name a process-wide table, a table of this compile or a VM thunk; a
+# hand-written resolver (YarrJITSwiftAssemblerInlines.h) gives its address, with that resolver's RELEASE_ASSERTs.
+# Private argument kinds: sharedClassTableEntry (shared class, index register: ExtendedAddress into its BMP table),
+# latin1CanonicalizationEntry (index register), latin1TableEntry, bitTableWordIndexEntry, bitTableWordEntry (table id,
+# index register), boyerMooreBitmapAddress (table id: TrustedImmPtr), bitTableLimit (table id: TrustedImm32 of the
+# stored table's bound), aboveOrEqual (the fixed condition), tryReadUnicodeCharSlowThunk, areCanonicallyEquivalentThunk.
+private branchTest8SharedCharacterClassTable | branchTest8 | jump | resCond:cond sharedClassTableEntry:entry
+private load16Latin1CanonicalizationTable | load16 | void | latin1CanonicalizationEntry:entry reg:dest
+private nearCallTryReadUnicodeCharSlowThunk | nearCallThunk | void | tryReadUnicodeCharSlowThunk:thunk
+private nearCallAreCanonicallyEquivalentThunk | nearCallThunk | void | areCanonicallyEquivalentThunk:thunk
+private branchTest8Table | branchTest8 | jump | resCond:cond latin1TableEntry:entry
+private branchBitTableIndexAboveLimit | branch32 | jump | aboveOrEqual:cond reg:index bitTableLimit:limit
+private load16BitTableWordIndex | load16 | void | bitTableWordIndexEntry:entry reg:dest
+private load64BitTableWord | load64 | void | bitTableWordEntry:entry reg:dest
+private moveTableAddress | move | void | boyerMooreBitmapAddress:bitmap reg:dest

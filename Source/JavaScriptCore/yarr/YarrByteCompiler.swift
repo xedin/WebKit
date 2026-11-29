@@ -26,318 +26,83 @@ internal import CxxStdlib
 internal import JSCSwiftBoundary
 import Synchronization
 
-// The regular expression bytecode compiler: it reads the YarrPattern that YarrInterpreter.cpp writes as words
-// (PatternWriter), compiles it to byte terms, and writes them as the bytecode that the interpreter in
-// YarrInterpreterMatcher.swift runs. The constants below are pinned to the C++ enums' values by static_asserts in
-// YarrInterpreter.cpp.
+// The regular expression bytecode compiler: it reads the pattern constructor's YarrPatternModel, compiles it to byte
+// terms, and writes them as the bytecode that the interpreter in YarrInterpreterMatcher.swift runs.
 
-// MARK: - Constants
+// MARK: - The classes, in the bytecode's order
 
-let yarrOffsetNoMatch: UInt32 = .max
-let yarrQuantifyInfinite: UInt32 = .max
+// The classes the bytecode holds, in the order it lays them out: the newline, word character and Unicode ignore-case
+// word character classes, then each class a term names, taking the disjunctions breadth first from the body in the
+// order they are first named and each one's terms in order. A class named more than once is laid out once.
+private struct ByteCompiledClasses {
+    private(set) var references: [CharacterClassReference] = []
+    private var indices: [CharacterClassReference: UInt32] = [:]
+    private(set) var newline: UInt32 = 0
+    private(set) var wordchar: UInt32 = 0
+    private(set) var wordUnicodeIgnoreCase: UInt32 = 0
 
-enum YarrFlag {
-    static let hasIndices: UInt32 = 1 << 0
-    static let global: UInt32 = 1 << 1
-    static let ignoreCase: UInt32 = 1 << 2
-    static let multiline: UInt32 = 1 << 3
-    static let dotAll: UInt32 = 1 << 4
-    static let unicode: UInt32 = 1 << 5
-    static let unicodeSets: UInt32 = 1 << 6
-    static let sticky: UInt32 = 1 << 7
-}
-
-enum YarrErrorCode {
-    static let noError: UInt32 = 0
-    static let offsetTooLarge: UInt32 = 26
-    static let tooManyDisjunctions: UInt32 = 34
-}
-
-enum QuantifierType: UInt8 {
-    case fixedCount = 0
-    case greedy = 1
-    case nonGreedy = 2
-}
-
-// MatchDirection: Forward is 0 and Backward is 1, and the interpreter indexes capture pairs by it.
-let yarrForward: UInt8 = 0
-let yarrBackward: UInt8 = 1
-
-enum CompileMode {
-    case legacy
-    case unicode
-    case unicodeSets
-
-    init(flags: UInt32) {
-        if flags & YarrFlag.unicode != 0 {
-            self = .unicode
-        } else if flags & YarrFlag.unicodeSets != 0 {
-            self = .unicodeSets
-        } else {
-            self = .legacy
-        }
-    }
-
-    var eitherUnicode: Bool { self != .legacy }
-}
-
-// The frame slots each kind of term's backtracking state takes (Yarr.h).
-enum YarrStackSpace {
-    static let parenthesesOnce: UInt32 = 2
-    static let parenthesesTerminal: UInt32 = 2
-    static let parentheticalAssertion: UInt32 = 1
-}
-
-// MARK: - The pattern, as PatternWriter writes it
-
-enum PatternTermType: UInt32 {
-    case assertionBOL = 0
-    case assertionEOL
-    case assertionBOI
-    case assertionEOI
-    case assertionWordBoundary
-    case patternCharacter
-    case characterClass
-    case numberedBackReference
-    case namedBackReference
-    case numberedForwardReference
-    case namedForwardReference
-    case parenthesesSubpattern
-    case parentheticalAssertion
-    case dotStarEnclosure
-}
-
-struct PatternTerm {
-    var type: PatternTermType
-    var flags: UInt32
-    var capture: Bool
-    var invert: Bool
-    var withOptionalLineTerminator: Bool
-    var matchDirection: UInt8
-    var quantityType: QuantifierType
-    var quantityMinCount: UInt32
-    var quantityMaxCount: UInt32
-    var inputPosition: UInt32
-    var frameLocation: UInt32
-    // The union member the type uses: the character, the class's index, the back reference's subpattern, the
-    // parentheses' disjunction index, or the anchors.
-    var value: UInt32
-    var subpatternId: UInt32
-    var lastSubpatternId: UInt32
-    var parenthesesBits: UInt32
-
-    var isCopy: Bool { parenthesesBits & 1 != 0 }
-    var isTerminal: Bool { parenthesesBits & 2 != 0 }
-    var bolAnchor: Bool { value & 1 != 0 }
-    var eolAnchor: Bool { value & 2 != 0 }
-}
-
-struct PatternAlternative {
-    var minimumSize: UInt32
-    var onceThrough: Bool
-    var terms: [PatternTerm]
-}
-
-struct PatternDisjunction {
-    var minimumSize: UInt32
-    var callFrameSize: UInt32
-    var alternatives: [PatternAlternative]
-}
-
-struct PatternCharacterClass {
-    var anyCharacter: Bool
-    var widths: UInt32
-    // Whether the class has a table of all of its BMP characters (m_table), or of its Latin-1 ones (m_latin1Table).
-    var hasTable: Bool
-    var hasLatin1Table: Bool
-    // Where its lists are in the pattern's words, which the compile reads in place.
-    var matches8: Range<Int>
-    var ranges8: Range<Int>
-    var matches32: Range<Int>
-    var ranges32: Range<Int>
-    var dumpText: [UInt8]
-}
-
-struct YarrPatternModel {
-    var flags: UInt32 = 0
-    var numSubpatterns: UInt32 = 0
-    var numDuplicateNamedCaptureGroups: UInt32 = 0
-    var endAnchoredFixedSize: UInt32 = 0
-    var newlineClass: UInt32 = 0
-    var wordcharClass: UInt32 = 0
-    var wordUnicodeIgnoreCaseClass: UInt32 = 0
-    var duplicateNamedGroupForSubpatternId: [UInt32] = []
-    var disjunctions: [PatternDisjunction] = []
-    var classes: [PatternCharacterClass] = []
-
-    var compileMode: CompileMode { CompileMode(flags: flags) }
-    var hasDuplicateNamedCaptureGroups: Bool { numDuplicateNamedCaptureGroups != 0 }
-    var offsetVectorBaseForNamedCaptures: UInt32 { (numSubpatterns + 1) * 2 }
-    var offsetsSize: UInt32 { offsetVectorBaseForNamedCaptures + numDuplicateNamedCaptureGroups }
-}
-
-private struct WordReader: ~Copyable, ~Escapable {
-    let words: Span<UInt32>
-    var position = 0
-
-    @_lifetime(copy words)
-    init(_ words: Span<UInt32>) {
-        self.words = words
-    }
-
-    mutating func next() -> UInt32 {
-        let word = words[position]
-        position += 1
-        return word
-    }
-}
-
-// The pattern model a compile reads its pattern into, kept between compiles with its arrays' storage, so that a
-// compile allocates nothing for it once a pattern of its size has been compiled. A model holding more than
-// `spareModelLimit` bytes of storage is not kept.
-private let spareModel = Mutex<YarrPatternModel>(YarrPatternModel())
-private let spareModelLimit = 64 * 1024
-
-extension YarrPatternModel {
-    // The bytes of storage the model's arrays hold, nested ones included.
-    var storageSize: Int {
-        var size = duplicateNamedGroupForSubpatternId.capacity * 4
-        size += disjunctions.capacity * MemoryLayout<PatternDisjunction>.stride
-        for disjunction in disjunctions {
-            size += disjunction.alternatives.capacity * MemoryLayout<PatternAlternative>.stride
-            for alternative in disjunction.alternatives {
-                size += alternative.terms.capacity * MemoryLayout<PatternTerm>.stride
-            }
-        }
-        size += classes.capacity * MemoryLayout<PatternCharacterClass>.stride
-        for characterClass in classes {
-            size += characterClass.dumpText.capacity
-        }
-        return size
-    }
-}
-
-extension WordReader {
-    // The positions of the next `count` words, which it moves past.
-    mutating func skip(_ count: UInt32) -> Range<Int> {
-        let start = position
-        position += Int(count)
-        precondition(position <= words.count)
-        return start..<position
-    }
-
-    // Replaces `array`'s elements with the next `count` words, in the storage it has.
-    mutating func read(_ count: UInt32, into array: inout [UInt32]) {
-        array.removeAll(keepingCapacity: true)
-        array.reserveCapacity(Int(count))
-        for _ in 0..<count {
-            array.append(next())
-        }
-    }
-}
-
-// Reads the pattern into `pattern`, whose arrays (and their elements' arrays) keep their storage where they can.
-private func readPattern(_ words: Span<UInt32>, into pattern: inout YarrPatternModel) {
-    var reader = WordReader(words)
-    pattern.flags = reader.next()
-    pattern.numSubpatterns = reader.next()
-    pattern.numDuplicateNamedCaptureGroups = reader.next()
-    pattern.endAnchoredFixedSize = reader.next()
-    pattern.newlineClass = reader.next()
-    pattern.wordcharClass = reader.next()
-    pattern.wordUnicodeIgnoreCaseClass = reader.next()
-    reader.read(reader.next(), into: &pattern.duplicateNamedGroupForSubpatternId)
-
-    // The body first; every disjunction a term names has an index below the count read so far plus the terms' own.
-    var disjunctionCount = 1
-    var index = 0
-    while index < disjunctionCount {
-        if index == pattern.disjunctions.count {
-            pattern.disjunctions.append(PatternDisjunction(minimumSize: 0, callFrameSize: 0, alternatives: []))
-        }
-        pattern.disjunctions[index].minimumSize = reader.next()
-        pattern.disjunctions[index].callFrameSize = reader.next()
-        let alternativeCount = Int(reader.next())
-        if pattern.disjunctions[index].alternatives.count > alternativeCount {
-            pattern.disjunctions[index].alternatives.removeSubrange(alternativeCount...)
-        }
-        for alternativeIndex in 0..<alternativeCount {
-            if alternativeIndex == pattern.disjunctions[index].alternatives.count {
-                pattern.disjunctions[index].alternatives.append(PatternAlternative(minimumSize: 0, onceThrough: false, terms: []))
-            }
-            pattern.disjunctions[index].alternatives[alternativeIndex].minimumSize = reader.next()
-            pattern.disjunctions[index].alternatives[alternativeIndex].onceThrough = reader.next() != 0
-            let termCount = reader.next()
-            pattern.disjunctions[index].alternatives[alternativeIndex].terms.removeAll(keepingCapacity: true)
-            pattern.disjunctions[index].alternatives[alternativeIndex].terms.reserveCapacity(Int(termCount))
-            for _ in 0..<termCount {
-                let type = PatternTermType(rawValue: reader.next())!
-                let flags = reader.next()
-                let bits = reader.next()
-                let quantityType = QuantifierType(rawValue: UInt8(reader.next()))!
-                let term = PatternTerm(
-                    type: type,
-                    flags: flags,
-                    capture: bits & 1 != 0,
-                    invert: bits & 2 != 0,
-                    withOptionalLineTerminator: bits & 4 != 0,
-                    matchDirection: UInt8((bits >> 3) & 1),
-                    quantityType: quantityType,
-                    quantityMinCount: reader.next(),
-                    quantityMaxCount: reader.next(),
-                    inputPosition: reader.next(),
-                    frameLocation: reader.next(),
-                    value: reader.next(),
-                    subpatternId: reader.next(),
-                    lastSubpatternId: reader.next(),
-                    parenthesesBits: reader.next()
-                )
-                if type == .parenthesesSubpattern || type == .parentheticalAssertion {
-                    disjunctionCount = max(disjunctionCount, Int(term.value) + 1)
+    // Out of line, so that the frame the compile's recursion runs under does not hold the walk's locals.
+    @inline(never)
+    init(
+        _ pattern: borrowing YarrPatternModel,
+        newline: CharacterClassReference,
+        wordchar: CharacterClassReference,
+        wordUnicodeIgnoreCase: CharacterClassReference
+    ) {
+        self.newline = add(newline)
+        self.wordchar = add(wordchar)
+        self.wordUnicodeIgnoreCase = add(wordUnicodeIgnoreCase)
+        var disjunctions = [YarrPatternModel.body]
+        var named: Set<Int> = [YarrPatternModel.body]
+        var next = 0
+        while next < disjunctions.count {
+            for a in 0..<pattern.alternativeCount(of: disjunctions[next]) {
+                let alternative = PatternAlternativeIndex(disjunction: disjunctions[next], alternative: a)
+                for t in 0..<pattern.termCount(of: alternative) {
+                    let term = pattern[term: alternative, t]
+                    if term.type == .characterClass {
+                        add(term.characterClass)
+                    } else if term.type.isParentheses && named.insert(term.parentheses.disjunction).inserted {
+                        disjunctions.append(term.parentheses.disjunction)
+                    }
                 }
-                pattern.disjunctions[index].alternatives[alternativeIndex].terms.append(term)
             }
+            next += 1
         }
-        index += 1
-    }
-    if pattern.disjunctions.count > disjunctionCount {
-        pattern.disjunctions.removeSubrange(disjunctionCount...)
     }
 
-    let classCount = Int(reader.next())
-    if pattern.classes.count > classCount {
-        pattern.classes.removeSubrange(classCount...)
+    @discardableResult
+    private mutating func add(_ reference: CharacterClassReference) -> UInt32 {
+        if let index = indices[reference] {
+            return index
+        }
+        let index = UInt32(references.count)
+        references.append(reference)
+        indices[reference] = index
+        return index
     }
-    pattern.classes.reserveCapacity(classCount)
-    for classIndex in 0..<classCount {
-        if classIndex == pattern.classes.count {
-            pattern.classes.append(
-                PatternCharacterClass(
-                    anyCharacter: false, widths: 0, hasTable: false, hasLatin1Table: false, matches8: 0..<0, ranges8: 0..<0,
-                    matches32: 0..<0, ranges32: 0..<0, dumpText: []))
+
+    // Every class a term names was laid out by init().
+    subscript(_ reference: CharacterClassReference) -> UInt32 {
+        guard let index = indices[reference] else {
+            preconditionFailure()
         }
-        let header = reader.next()
-        let matches8Count = reader.next()
-        let ranges8Count = reader.next()
-        let matches32Count = reader.next()
-        let ranges32Count = reader.next()
-        pattern.classes[classIndex].anyCharacter = header & 1 != 0
-        pattern.classes[classIndex].widths = (header >> 1) & 3
-        pattern.classes[classIndex].hasTable = header & 8 != 0
-        pattern.classes[classIndex].hasLatin1Table = header & 16 != 0
-        pattern.classes[classIndex].matches8 = reader.skip(matches8Count)
-        pattern.classes[classIndex].ranges8 = reader.skip(ranges8Count * 2)
-        pattern.classes[classIndex].matches32 = reader.skip(matches32Count)
-        pattern.classes[classIndex].ranges32 = reader.skip(ranges32Count * 2)
-        let dumpLength = reader.next()
-        pattern.classes[classIndex].dumpText.removeAll(keepingCapacity: true)
-        var word: UInt32 = 0
-        for i in 0..<dumpLength {
-            if i % 4 == 0 {
-                word = reader.next()
-            }
-            pattern.classes[classIndex].dumpText.append(UInt8(truncatingIfNeeded: word >> (8 * (i % 4))))
-        }
+        return index
+    }
+}
+
+// Whether the term keeps backtracking state in the frame; the bytecode gives a term that does not frame location 0.
+private func hasFrameLocation(_ term: PatternTerm, eitherUnicode: Bool) -> Bool {
+    switch term.type {
+    case .patternCharacter:
+        term.quantityType != .fixedCount
+    case .characterClass:
+        term.quantityType != .fixedCount || eitherUnicode
+    case .numberedBackReference, .namedBackReference, .parenthesesSubpattern, .parentheticalAssertion:
+        true
+    case .assertionBOL, .assertionEOL, .assertionBOI, .assertionEOI, .assertionWordBoundary, .numberedForwardReference,
+        .namedForwardReference, .dotStarEnclosure:
+        false
     }
 }
 
@@ -387,8 +152,8 @@ enum ByteTermType: UInt8 {
     case checkInput
     case dotStarEnclosure
 
-    static func directed(_ forward: ByteTermType, _ backward: ByteTermType, _ direction: UInt8) -> ByteTermType {
-        direction == yarrForward ? forward : backward
+    fileprivate static func directed(_ forward: ByteTermType, _ backward: ByteTermType, _ direction: YarrMatchDirection) -> ByteTermType {
+        direction == .forward ? forward : backward
     }
 }
 
@@ -404,8 +169,8 @@ struct ByteTerm {
     var capture = false
     var invert = false
     var withOptionalLineTerminator = false
-    var matchDirection: UInt8 = yarrForward
-    var parentMatchDirection: UInt8 = yarrForward
+    var matchDirection: YarrMatchDirection = .forward
+    var parentMatchDirection: YarrMatchDirection = .forward
     var inputPosition: UInt32 = 0
     var frameLocation: UInt32 = 0
     var quantityType: QuantifierType = .fixedCount
@@ -415,7 +180,7 @@ struct ByteTerm {
     var b: UInt32 = 0
     var c: UInt32 = 0
 
-    init(type: ByteTermType, flags: UInt32, invert: Bool = false, matchDirection: UInt8 = yarrForward) {
+    init(type: ByteTermType, flags: UInt32, invert: Bool = false, matchDirection: YarrMatchDirection = .forward) {
         self.type = type
         self.flags = flags
         self.invert = invert
@@ -424,7 +189,7 @@ struct ByteTerm {
 
     static func character(
         _ ch: UInt32,
-        _ matchDirection: UInt8,
+        _ matchDirection: YarrMatchDirection,
         _ inputPosition: UInt32,
         _ frameLocation: UInt32,
         _ quantityCount: UInt32,
@@ -457,7 +222,7 @@ struct ByteTerm {
     static func casedCharacter(
         _ lo: UInt32,
         _ hi: UInt32,
-        _ matchDirection: UInt8,
+        _ matchDirection: YarrMatchDirection,
         _ inputPosition: UInt32,
         _ frameLocation: UInt32,
         _ quantityCount: UInt32,
@@ -491,7 +256,7 @@ struct ByteTerm {
     static func characterClass(
         _ characterClass: UInt32,
         _ invert: Bool,
-        _ matchDirection: UInt8,
+        _ matchDirection: YarrMatchDirection,
         _ inputPosition: UInt32,
         _ flags: UInt32
     ) -> ByteTerm {
@@ -512,7 +277,7 @@ struct ByteTerm {
         _ subpatternId: UInt32,
         capture: Bool,
         invert: Bool = false,
-        matchDirection: UInt8 = yarrForward,
+        matchDirection: YarrMatchDirection = .forward,
         disjunction: UInt32 = 0,
         _ inputPosition: UInt32,
         _ flags: UInt32
@@ -528,7 +293,7 @@ struct ByteTerm {
 
     static func assertion(
         _ type: ByteTermType,
-        _ matchDirection: UInt8,
+        _ matchDirection: YarrMatchDirection,
         _ inputPosition: UInt32,
         _ flags: UInt32,
         invert: Bool = false
@@ -538,7 +303,7 @@ struct ByteTerm {
         return term
     }
 
-    static func checkInput(_ matchDirection: UInt8, _ count: UInt32) -> ByteTerm {
+    static func checkInput(_ matchDirection: YarrMatchDirection, _ count: UInt32) -> ByteTerm {
         var term = ByteTerm(type: .checkInput, flags: 0, matchDirection: matchDirection)
         term.a = count
         return term
@@ -573,7 +338,7 @@ struct ByteDisjunction {
 
 // MARK: - The compiler
 
-// A CheckedUint32 with RecordOverflow: an overflow is recorded, and reading the value after one traps.
+// WTF's Checked<uint32_t, RecordOverflow>: an overflow is recorded, and reading the value after one traps.
 private struct CheckedCount {
     private var storage: UInt32
     private(set) var hasOverflowed = false
@@ -609,13 +374,15 @@ private struct CheckedCount {
 private let spareTermStorage = Mutex<[ByteTerm]>([])
 private let spareTermStorageCapacity = 16 * 1024 / MemoryLayout<ByteTerm>.stride
 
-private struct ByteCompiler {
+private struct ByteCompiler: ~Copyable {
     private struct ParenthesesStackEntry {
         var beginTerm: Int
         var savedAlternativeIndex: Int
     }
 
     let pattern: YarrPatternModel
+    let classes: ByteCompiledClasses
+    let eitherUnicode: Bool
     let stackLimit = JSC.Yarr.yarrStackLimit()
     var body = ByteDisjunction(numSubpatterns: 0, frameSize: 0)
     var currentAlternativeIndex = 0
@@ -623,9 +390,11 @@ private struct ByteCompiler {
     var allParenthesesInfo: [ByteDisjunction] = []
     let currentFlags: UInt32
 
-    init(_ pattern: YarrPatternModel) {
+    init(_ pattern: consuming YarrPatternModel, _ classes: ByteCompiledClasses) {
         self.pattern = pattern
-        currentFlags = pattern.flags
+        self.classes = classes
+        eitherUnicode = self.pattern.eitherUnicode
+        currentFlags = self.pattern.flags
         spareTermStorage.withLock { swap(&$0, &body.terms) }
     }
 
@@ -653,9 +422,10 @@ private struct ByteCompiler {
         if !isSafeToRecurse() {
             return YarrErrorCode.tooManyDisjunctions
         }
-        let bodyDisjunction = pattern.disjunctions[0]
-        regexBegin(pattern.numSubpatterns, bodyDisjunction.callFrameSize, bodyDisjunction.alternatives[0].onceThrough)
-        if let error = emitDisjunction(0, CheckedCount(0), 0) {
+        let bodyCallFrameSize = pattern[disjunction: YarrPatternModel.body].callFrameSize
+        let bodyOnceThrough = pattern[alternative: PatternAlternativeIndex(disjunction: YarrPatternModel.body, alternative: 0)].onceThrough
+        regexBegin(pattern.numSubpatterns, bodyCallFrameSize, bodyOnceThrough)
+        if let error = emitDisjunction(YarrPatternModel.body, CheckedCount(0), 0) {
             return error
         }
         regexEnd()
@@ -668,7 +438,7 @@ private struct ByteCompiler {
 
     private mutating func atomPatternCharacter(
         _ ch: UInt32,
-        _ matchDirection: UInt8,
+        _ matchDirection: YarrMatchDirection,
         _ inputPosition: UInt32,
         _ frameLocation: UInt32,
         _ quantityMaxCount: UInt32,
@@ -691,7 +461,7 @@ private struct ByteCompiler {
     private mutating func atomCharacterClass(
         _ characterClass: UInt32,
         _ invert: Bool,
-        _ matchDirection: UInt8,
+        _ matchDirection: YarrMatchDirection,
         _ inputPosition: UInt32,
         _ frameLocation: UInt32,
         _ quantityMaxCount: UInt32,
@@ -711,7 +481,7 @@ private struct ByteCompiler {
     private mutating func atomBackReference(
         _ isNamed: Bool,
         _ subpatternId: UInt32,
-        _ matchDirection: UInt8,
+        _ matchDirection: YarrMatchDirection,
         _ inputPosition: UInt32,
         _ frameLocation: UInt32,
         _ quantityMaxCount: UInt32,
@@ -743,7 +513,7 @@ private struct ByteCompiler {
     private mutating func atomParenthesesBegin(
         _ type: ByteTermType,
         _ subpatternId: UInt32,
-        _ matchDirection: UInt8,
+        _ matchDirection: YarrMatchDirection,
         _ capture: Bool,
         _ inputPosition: UInt32,
         _ frameLocation: UInt32,
@@ -763,8 +533,8 @@ private struct ByteCompiler {
     private mutating func atomParentheticalAssertionBegin(
         _ subpatternId: UInt32,
         _ invert: Bool,
-        _ matchDirection: UInt8,
-        _ parentMatchDirection: UInt8,
+        _ matchDirection: YarrMatchDirection,
+        _ parentMatchDirection: YarrMatchDirection,
         _ uncheckAmount: UInt32,
         _ frameLocation: UInt32,
         _ alternativeFrameLocation: UInt32
@@ -966,264 +736,371 @@ private struct ByteCompiler {
         currentAlternativeIndex = newAlternativeIndex
     }
 
+    // Only the parentheses terms recurse, so this keeps nothing but indices and counts in its frame: an alternative's
+    // start, a term, and a parentheses term's end are emitted out of line.
     private mutating func emitDisjunction(
-        _ disjunctionIndex: UInt32,
+        _ disjunctionIndex: Int,
         _ inputCountAlreadyChecked: CheckedCount,
         _ parenthesesInputCountAlreadyChecked: UInt32,
-        _ matchDirection: UInt8 = yarrForward
+        _ matchDirection: YarrMatchDirection = .forward
     ) -> UInt32? {
         if !isSafeToRecurse() {
             return YarrErrorCode.tooManyDisjunctions
         }
 
-        let disjunction = pattern.disjunctions[Int(disjunctionIndex)]
-        for (alt, alternative) in disjunction.alternatives.enumerated() {
+        for alt in 0..<pattern.alternativeCount(of: disjunctionIndex) {
+            let alternativeIndex = PatternAlternativeIndex(disjunction: disjunctionIndex, alternative: alt)
             var currentCountAlreadyChecked = inputCountAlreadyChecked
-
-            if alt != 0 {
-                if disjunctionIndex == 0 {
-                    alternativeDisjunction(.bodyAlternativeDisjunction, onceThrough: alternative.onceThrough)
-                } else {
-                    alternativeDisjunction(.alternativeDisjunction)
-                }
+            if let error = emitAlternativeBegin(
+                alternativeIndex,
+                parenthesesInputCountAlreadyChecked,
+                matchDirection,
+                &currentCountAlreadyChecked
+            ) {
+                return error
             }
 
-            let countToCheck = alternative.minimumSize &- parenthesesInputCountAlreadyChecked
-            if countToCheck != 0 {
-                append(.checkInput(matchDirection, countToCheck))
-                currentCountAlreadyChecked = currentCountAlreadyChecked + countToCheck
-                if currentCountAlreadyChecked.hasOverflowed {
-                    return YarrErrorCode.offsetTooLarge
-                }
-            }
-
-            for term in alternative.terms {
-                switch term.type {
-                case .assertionBOL, .assertionEOL, .assertionBOI, .assertionEOI, .assertionWordBoundary:
-                    let currentInputPosition = currentCountAlreadyChecked - term.inputPosition
-                    if currentInputPosition.hasOverflowed {
-                        return YarrErrorCode.offsetTooLarge
-                    }
-                    switch term.type {
-                    case .assertionBOL:
-                        append(.assertion(.assertionBOL, matchDirection, currentInputPosition.value, term.flags))
-                    case .assertionEOL:
-                        append(.assertion(.assertionEOL, matchDirection, currentInputPosition.value, term.flags))
-                    case .assertionBOI:
-                        append(.assertion(.assertionBOI, matchDirection, currentInputPosition.value, term.flags))
-                    case .assertionEOI:
-                        var eoi = ByteTerm.assertion(.assertionEOI, matchDirection, currentInputPosition.value, term.flags)
-                        eoi.withOptionalLineTerminator = term.withOptionalLineTerminator
-                        append(eoi)
-                    default:
-                        append(
-                            .assertion(.assertionWordBoundary, matchDirection, currentInputPosition.value, term.flags, invert: term.invert)
-                        )
-                    }
-
-                case .patternCharacter:
-                    let currentInputPosition = currentCountAlreadyChecked - term.inputPosition
-                    if currentInputPosition.hasOverflowed {
-                        return YarrErrorCode.offsetTooLarge
-                    }
-                    atomPatternCharacter(
-                        term.value,
-                        matchDirection,
-                        currentInputPosition.value,
-                        term.frameLocation,
-                        term.quantityMaxCount,
-                        term.quantityType,
-                        term.flags
-                    )
-
-                case .characterClass:
-                    let currentInputPosition = currentCountAlreadyChecked - term.inputPosition
-                    if currentInputPosition.hasOverflowed {
-                        return YarrErrorCode.offsetTooLarge
-                    }
-                    atomCharacterClass(
-                        term.value,
-                        term.invert,
-                        matchDirection,
-                        currentInputPosition.value,
-                        term.frameLocation,
-                        term.quantityMaxCount,
-                        term.quantityType,
-                        term.flags
-                    )
-
-                case .numberedBackReference, .namedBackReference:
-                    let currentInputPosition = currentCountAlreadyChecked - term.inputPosition
-                    if currentInputPosition.hasOverflowed {
-                        return YarrErrorCode.offsetTooLarge
-                    }
-                    atomBackReference(
-                        term.type == .namedBackReference,
-                        term.value,
-                        matchDirection,
-                        currentInputPosition.value,
-                        term.frameLocation,
-                        term.quantityMaxCount,
-                        term.quantityType,
-                        term.flags
-                    )
-
-                case .numberedForwardReference, .namedForwardReference:
+            for termIndex in 0..<pattern.termCount(of: alternativeIndex) {
+                switch emitTerm(alternativeIndex, termIndex, currentCountAlreadyChecked, matchDirection) {
+                case .emitted:
                     break
-
-                case .parenthesesSubpattern:
-                    let nested = pattern.disjunctions[Int(term.value)]
-                    var disjunctionAlreadyCheckedCount: UInt32 = 0
-                    if term.quantityMaxCount == 1 && !term.isCopy {
-                        var alternativeFrameLocation = term.frameLocation
-                        // For QuantifierType::FixedCount we pre-check the minimum size; for greedy/non-greedy we reserve a slot in the frame.
-                        if term.quantityType == .fixedCount {
-                            disjunctionAlreadyCheckedCount = nested.minimumSize
-                        } else {
-                            alternativeFrameLocation &+= YarrStackSpace.parenthesesOnce
-                        }
-                        let delegateEndInputOffset = currentCountAlreadyChecked - term.inputPosition
-                        if delegateEndInputOffset.hasOverflowed {
-                            return YarrErrorCode.offsetTooLarge
-                        }
-                        atomParenthesesBegin(
-                            .parenthesesSubpatternOnceBegin,
-                            term.subpatternId,
-                            matchDirection,
-                            term.capture,
-                            disjunctionAlreadyCheckedCount + delegateEndInputOffset.value,
-                            term.frameLocation,
-                            alternativeFrameLocation
-                        )
-                        if let error = emitDisjunction(
-                            term.value,
-                            currentCountAlreadyChecked,
-                            disjunctionAlreadyCheckedCount,
-                            matchDirection
-                        ) {
-                            return error
-                        }
-                        atomParenthesesEnd(
-                            .parenthesesSubpatternOnceEnd,
-                            delegateEndInputOffset.value,
-                            term.frameLocation,
-                            term.quantityMinCount,
-                            term.quantityMaxCount,
-                            term.quantityType
-                        )
-                    } else if term.isTerminal {
-                        let delegateEndInputOffset = currentCountAlreadyChecked - term.inputPosition
-                        if delegateEndInputOffset.hasOverflowed {
-                            return YarrErrorCode.offsetTooLarge
-                        }
-                        atomParenthesesBegin(
-                            .parenthesesSubpatternTerminalBegin,
-                            term.subpatternId,
-                            matchDirection,
-                            term.capture,
-                            disjunctionAlreadyCheckedCount + delegateEndInputOffset.value,
-                            term.frameLocation,
-                            term.frameLocation &+ YarrStackSpace.parenthesesTerminal
-                        )
-                        if let error = emitDisjunction(
-                            term.value,
-                            currentCountAlreadyChecked,
-                            disjunctionAlreadyCheckedCount,
-                            matchDirection
-                        ) {
-                            return error
-                        }
-                        atomParenthesesEnd(
-                            .parenthesesSubpatternTerminalEnd,
-                            delegateEndInputOffset.value,
-                            term.frameLocation,
-                            term.quantityMinCount,
-                            term.quantityMaxCount,
-                            term.quantityType
-                        )
-                    } else {
-                        let delegateEndInputOffset = currentCountAlreadyChecked - term.inputPosition
-                        if delegateEndInputOffset.hasOverflowed {
-                            return YarrErrorCode.offsetTooLarge
-                        }
-                        atomParenthesesBegin(
-                            .parenthesesSubpatternOnceBegin,
-                            term.subpatternId,
-                            matchDirection,
-                            term.capture,
-                            disjunctionAlreadyCheckedCount + delegateEndInputOffset.value,
-                            term.frameLocation,
-                            0
-                        )
-                        if let error = emitDisjunction(term.value, currentCountAlreadyChecked, 0, matchDirection) {
-                            return error
-                        }
-                        atomParenthesesSubpatternEnd(
-                            term.lastSubpatternId,
-                            delegateEndInputOffset.value,
-                            term.frameLocation,
-                            term.quantityMinCount,
-                            term.quantityMaxCount,
-                            term.quantityType,
-                            nested.callFrameSize
-                        )
-                    }
-
-                case .parentheticalAssertion:
-                    let alternativeFrameLocation = term.frameLocation &+ YarrStackSpace.parentheticalAssertion
-                    let positiveInputOffset = currentCountAlreadyChecked - term.inputPosition
-                    if positiveInputOffset.hasOverflowed {
-                        return YarrErrorCode.offsetTooLarge
-                    }
-
-                    let sameDirection = term.matchDirection == matchDirection
-                    let nested = pattern.disjunctions[Int(term.value)]
-                    let origin: UInt32 = (term.matchDirection == yarrForward && matchDirection == yarrForward) ? term.inputPosition : 0
-
-                    let alreadyChecked = min(sameDirection ? positiveInputOffset.value : term.inputPosition, nested.minimumSize)
-                    let uncheckAmount =
-                        sameDirection ? positiveInputOffset.value &- alreadyChecked : positiveInputOffset.value &+ alreadyChecked
-                    atomParentheticalAssertionBegin(
-                        term.subpatternId,
-                        term.invert,
-                        term.matchDirection,
-                        matchDirection,
-                        uncheckAmount,
-                        term.frameLocation,
-                        alternativeFrameLocation
-                    )
-                    if let error = emitDisjunction(term.value, CheckedCount(origin &+ alreadyChecked), alreadyChecked, term.matchDirection)
-                    {
+                case .failed(let error):
+                    return error
+                case .nested(let nested):
+                    if let error = emitDisjunction(
+                        nested.disjunction,
+                        nested.inputCountAlreadyChecked,
+                        nested.parenthesesInputCountAlreadyChecked,
+                        nested.matchDirection
+                    ) {
                         return error
                     }
-                    atomParentheticalAssertionEnd(term.lastSubpatternId, term.frameLocation, term.quantityMaxCount, term.quantityType)
-
-                case .dotStarEnclosure:
-                    var enclosure = ByteTerm(type: .dotStarEnclosure, flags: currentFlags)
-                    enclosure.a = (term.bolAnchor ? 1 : 0) | (term.eolAnchor ? 2 : 0)
-                    append(enclosure)
+                    emitTermEnd(alternativeIndex, termIndex, currentCountAlreadyChecked)
                 }
             }
         }
         return nil
     }
+
+    // The alternative's start: its disjunction term unless it is the first, then its input check. Adds the count it
+    // checks to `currentCountAlreadyChecked`.
+    @inline(never)
+    private mutating func emitAlternativeBegin(
+        _ alternativeIndex: PatternAlternativeIndex,
+        _ parenthesesInputCountAlreadyChecked: UInt32,
+        _ matchDirection: YarrMatchDirection,
+        _ currentCountAlreadyChecked: inout CheckedCount
+    ) -> UInt32? {
+        let alternative = pattern[alternative: alternativeIndex]
+        if alternativeIndex.alternative != 0 {
+            if alternativeIndex.disjunction == YarrPatternModel.body {
+                alternativeDisjunction(.bodyAlternativeDisjunction, onceThrough: alternative.onceThrough)
+            } else {
+                alternativeDisjunction(.alternativeDisjunction)
+            }
+        }
+
+        let countToCheck = alternative.minimumSize &- parenthesesInputCountAlreadyChecked
+        if countToCheck != 0 {
+            append(.checkInput(matchDirection, countToCheck))
+            currentCountAlreadyChecked = currentCountAlreadyChecked + countToCheck
+            if currentCountAlreadyChecked.hasOverflowed {
+                return YarrErrorCode.offsetTooLarge
+            }
+        }
+        return nil
+    }
+
+    // The disjunction a parentheses term's begin leaves emitDisjunction to emit, and the counts it starts from.
+    private struct NestedDisjunction {
+        var disjunction: Int
+        var inputCountAlreadyChecked: CheckedCount
+        var parenthesesInputCountAlreadyChecked: UInt32
+        var matchDirection: YarrMatchDirection
+    }
+
+    private enum TermEmission {
+        case emitted
+        case failed(UInt32)
+        // The term's begin is emitted; emitTermEnd closes it once the disjunction is.
+        case nested(NestedDisjunction)
+    }
+
+    // Emits the term, or a parentheses term's begin.
+    @inline(never)
+    private mutating func emitTerm(
+        _ alternativeIndex: PatternAlternativeIndex,
+        _ termIndex: Int,
+        _ currentCountAlreadyChecked: CheckedCount,
+        _ matchDirection: YarrMatchDirection
+    ) -> TermEmission {
+        let term = pattern[term: alternativeIndex, termIndex]
+        let frameLocation = hasFrameLocation(term, eitherUnicode: eitherUnicode) ? term.frameLocation : 0
+        switch term.type {
+        case .assertionBOL, .assertionEOL, .assertionBOI, .assertionEOI, .assertionWordBoundary:
+            let currentInputPosition = currentCountAlreadyChecked - term.inputPosition
+            if currentInputPosition.hasOverflowed {
+                return .failed(YarrErrorCode.offsetTooLarge)
+            }
+            switch term.type {
+            case .assertionBOL:
+                append(.assertion(.assertionBOL, matchDirection, currentInputPosition.value, term.currentFlags))
+            case .assertionEOL:
+                append(.assertion(.assertionEOL, matchDirection, currentInputPosition.value, term.currentFlags))
+            case .assertionBOI:
+                append(.assertion(.assertionBOI, matchDirection, currentInputPosition.value, term.currentFlags))
+            case .assertionEOI:
+                var eoi = ByteTerm.assertion(.assertionEOI, matchDirection, currentInputPosition.value, term.currentFlags)
+                eoi.withOptionalLineTerminator = term.withOptionalLineTerminator
+                append(eoi)
+            default:
+                append(
+                    .assertion(
+                        .assertionWordBoundary,
+                        matchDirection,
+                        currentInputPosition.value,
+                        term.currentFlags,
+                        invert: term.invert
+                    )
+                )
+            }
+
+        case .patternCharacter:
+            let currentInputPosition = currentCountAlreadyChecked - term.inputPosition
+            if currentInputPosition.hasOverflowed {
+                return .failed(YarrErrorCode.offsetTooLarge)
+            }
+            atomPatternCharacter(
+                term.patternCharacter,
+                matchDirection,
+                currentInputPosition.value,
+                frameLocation,
+                term.quantityMaxCount,
+                term.quantityType,
+                term.currentFlags
+            )
+
+        case .characterClass:
+            let currentInputPosition = currentCountAlreadyChecked - term.inputPosition
+            if currentInputPosition.hasOverflowed {
+                return .failed(YarrErrorCode.offsetTooLarge)
+            }
+            atomCharacterClass(
+                classes[term.characterClass],
+                term.invert,
+                matchDirection,
+                currentInputPosition.value,
+                frameLocation,
+                term.quantityMaxCount,
+                term.quantityType,
+                term.currentFlags
+            )
+
+        case .numberedBackReference, .namedBackReference:
+            let currentInputPosition = currentCountAlreadyChecked - term.inputPosition
+            if currentInputPosition.hasOverflowed {
+                return .failed(YarrErrorCode.offsetTooLarge)
+            }
+            atomBackReference(
+                term.type == .namedBackReference,
+                term.backReferenceSubpatternId,
+                matchDirection,
+                currentInputPosition.value,
+                frameLocation,
+                term.quantityMaxCount,
+                term.quantityType,
+                term.currentFlags
+            )
+
+        case .numberedForwardReference, .namedForwardReference:
+            break
+
+        case .parenthesesSubpattern:
+            let delegateEndInputOffset = currentCountAlreadyChecked - term.inputPosition
+            if delegateEndInputOffset.hasOverflowed {
+                return .failed(YarrErrorCode.offsetTooLarge)
+            }
+            var disjunctionAlreadyCheckedCount: UInt32 = 0
+            if term.quantityMaxCount == 1 && !term.parentheses.isCopy {
+                var alternativeFrameLocation = frameLocation
+                // For QuantifierType::FixedCount we pre-check the minimum size; for greedy/non-greedy we reserve a slot in the frame.
+                if term.quantityType == .fixedCount {
+                    disjunctionAlreadyCheckedCount = pattern[disjunction: term.parentheses.disjunction].minimumSize
+                } else {
+                    alternativeFrameLocation &+= YarrStackSpaceForBackTrackInfo.parenthesesOnce
+                }
+                atomParenthesesBegin(
+                    .parenthesesSubpatternOnceBegin,
+                    term.parentheses.subpatternId,
+                    matchDirection,
+                    term.capture,
+                    disjunctionAlreadyCheckedCount + delegateEndInputOffset.value,
+                    frameLocation,
+                    alternativeFrameLocation
+                )
+            } else if term.parentheses.isTerminal {
+                atomParenthesesBegin(
+                    .parenthesesSubpatternTerminalBegin,
+                    term.parentheses.subpatternId,
+                    matchDirection,
+                    term.capture,
+                    delegateEndInputOffset.value,
+                    frameLocation,
+                    frameLocation &+ YarrStackSpaceForBackTrackInfo.parenthesesTerminal
+                )
+            } else {
+                atomParenthesesBegin(
+                    .parenthesesSubpatternOnceBegin,
+                    term.parentheses.subpatternId,
+                    matchDirection,
+                    term.capture,
+                    delegateEndInputOffset.value,
+                    frameLocation,
+                    0
+                )
+            }
+            return .nested(
+                NestedDisjunction(
+                    disjunction: term.parentheses.disjunction,
+                    inputCountAlreadyChecked: currentCountAlreadyChecked,
+                    parenthesesInputCountAlreadyChecked: disjunctionAlreadyCheckedCount,
+                    matchDirection: matchDirection
+                )
+            )
+
+        case .parentheticalAssertion:
+            let alternativeFrameLocation = frameLocation &+ YarrStackSpaceForBackTrackInfo.parentheticalAssertion
+            let positiveInputOffset = currentCountAlreadyChecked - term.inputPosition
+            if positiveInputOffset.hasOverflowed {
+                return .failed(YarrErrorCode.offsetTooLarge)
+            }
+
+            let sameDirection = term.matchDirection == matchDirection
+            let nested = pattern[disjunction: term.parentheses.disjunction]
+            let origin: UInt32 = (term.matchDirection == .forward && matchDirection == .forward) ? term.inputPosition : 0
+
+            let alreadyChecked = min(sameDirection ? positiveInputOffset.value : term.inputPosition, nested.minimumSize)
+            let uncheckAmount =
+                sameDirection ? positiveInputOffset.value &- alreadyChecked : positiveInputOffset.value &+ alreadyChecked
+            atomParentheticalAssertionBegin(
+                term.parentheses.subpatternId,
+                term.invert,
+                term.matchDirection,
+                matchDirection,
+                uncheckAmount,
+                frameLocation,
+                alternativeFrameLocation
+            )
+            return .nested(
+                NestedDisjunction(
+                    disjunction: term.parentheses.disjunction,
+                    inputCountAlreadyChecked: CheckedCount(origin &+ alreadyChecked),
+                    parenthesesInputCountAlreadyChecked: alreadyChecked,
+                    matchDirection: term.matchDirection
+                )
+            )
+
+        case .dotStarEnclosure:
+            var enclosure = ByteTerm(type: .dotStarEnclosure, flags: currentFlags)
+            enclosure.a = (term.bolAnchor ? 1 : 0) | (term.eolAnchor ? 2 : 0)
+            append(enclosure)
+        }
+        return .emitted
+    }
+
+    // Closes the parentheses term whose begin emitTerm emitted, once its disjunction is emitted. Parentheses terms
+    // always keep their frame location (hasFrameLocation), so term.frameLocation is the one emitTerm passed.
+    @inline(never)
+    private mutating func emitTermEnd(
+        _ alternativeIndex: PatternAlternativeIndex,
+        _ termIndex: Int,
+        _ currentCountAlreadyChecked: CheckedCount
+    ) {
+        let term = pattern[term: alternativeIndex, termIndex]
+        if term.type == .parentheticalAssertion {
+            atomParentheticalAssertionEnd(term.parentheses.lastSubpatternId, term.frameLocation, term.quantityMaxCount, term.quantityType)
+            return
+        }
+        // emitTerm checked that this does not overflow.
+        let delegateEndInputOffset = (currentCountAlreadyChecked - term.inputPosition).value
+        if term.quantityMaxCount == 1 && !term.parentheses.isCopy {
+            atomParenthesesEnd(
+                .parenthesesSubpatternOnceEnd,
+                delegateEndInputOffset,
+                term.frameLocation,
+                term.quantityMinCount,
+                term.quantityMaxCount,
+                term.quantityType
+            )
+        } else if term.parentheses.isTerminal {
+            atomParenthesesEnd(
+                .parenthesesSubpatternTerminalEnd,
+                delegateEndInputOffset,
+                term.frameLocation,
+                term.quantityMinCount,
+                term.quantityMaxCount,
+                term.quantityType
+            )
+        } else {
+            atomParenthesesSubpatternEnd(
+                term.parentheses.lastSubpatternId,
+                delegateEndInputOffset,
+                term.frameLocation,
+                term.quantityMinCount,
+                term.quantityMaxCount,
+                term.quantityType,
+                pattern[disjunction: term.parentheses.disjunction].callFrameSize
+            )
+        }
+    }
 }
 
+// MARK: - Code point predicates
+
+// WTF's code point predicates (ASCIICType.h) and ICU's U_IS_BMP and U16_ macros.
 func isASCIIAlpha(_ ch: UInt32) -> Bool {
     (ch | 0x20) >= UInt32(UInt8(ascii: "a")) && (ch | 0x20) <= UInt32(UInt8(ascii: "z"))
+}
+@inline(always)
+func isASCII(_ c: UInt32) -> Bool { c < 0x80 }
+@inline(always)
+func isLatin1(_ c: UInt32) -> Bool { c <= 0xff }
+// U_IS_BMP.
+@inline(always)
+func isBMP(_ c: UInt32) -> Bool { c <= 0xffff }
+@inline(always)
+func toASCIIUpper(_ c: UInt32) -> UInt32 { c >= 0x61 && c <= 0x7a ? c & ~0x20 : c }
+@inline(always)
+func toASCIILower(_ c: UInt32) -> UInt32 { c >= 0x41 && c <= 0x5a ? c | 0x20 : c }
+// U16_IS_LEAD, U16_IS_TRAIL, U16_IS_SURROGATE, U16_LEAD, U16_TRAIL, U16_LENGTH and U16_GET_SUPPLEMENTARY.
+@inline(always)
+func isLeadSurrogate(_ c: UInt32) -> Bool { c & 0xFFFF_FC00 == 0xD800 }
+@inline(always)
+func isTrailSurrogate(_ c: UInt32) -> Bool { c & 0xFFFF_FC00 == 0xDC00 }
+@inline(always)
+func isSurrogate(_ c: UInt32) -> Bool { c & 0xFFFF_F800 == 0xD800 }
+@inline(always)
+func leadSurrogate(_ c: UInt32) -> UInt16 { UInt16(truncatingIfNeeded: (c >> 10) + 0xD7C0) }
+@inline(always)
+func trailSurrogate(_ c: UInt32) -> UInt16 { UInt16(truncatingIfNeeded: (c & 0x3FF) | 0xDC00) }
+@inline(always)
+func utf16Length(_ c: UInt32) -> UInt32 { isBMP(c) ? 1 : 2 }
+@inline(always)
+func supplementary(_ lead: UInt32, _ trail: UInt32) -> UInt32 {
+    (lead << 10) &+ trail &- ((0xD800 << 10) &+ 0xDC00 &- 0x10000)
 }
 
 // MARK: - The dump (Options::dumpCompiledRegExpPatterns)
 
 private struct ByteTermDumper {
-    let pattern: YarrPatternModel
+    let eitherUnicode: Bool
+    // Each class's text, in the bytecode's order.
+    let classDumpTexts: [[UInt8]]
     let allParenthesesInfo: [ByteDisjunction]
     var out: [UInt8] = []
     var nesting: UInt32 = 0
     var lineIndent: UInt32 = 0
     var recursiveDump = false
-
-    var eitherUnicode: Bool { pattern.compileMode.eitherUnicode }
 
     mutating func print(_ text: String) {
         out.append(contentsOf: text.utf8)
@@ -1292,7 +1169,7 @@ private struct ByteTermDumper {
     }
 
     mutating func dumpMatchDirection(_ term: ByteTerm) {
-        if term.matchDirection == yarrBackward {
+        if term.matchDirection == .backward {
             if term.type == .parentheticalAssertionBegin || term.type == .parentheticalAssertionEnd {
                 print(" lookbehind")
             } else {
@@ -1331,7 +1208,7 @@ private struct ByteTermDumper {
 
     mutating func dumpCharClass(_ term: ByteTerm) {
         print(" ")
-        out.append(contentsOf: pattern.classes[Int(term.a)].dumpText)
+        out.append(contentsOf: classDumpTexts[Int(term.a)])
     }
 
     mutating func dumpTerm(_ idx: Int, _ term: ByteTerm) {
@@ -1526,7 +1403,7 @@ private struct ByteTermDumper {
             dumpMatchDirection(term)
             print(" uncheck ")
             printNumber(term.inputPosition)
-            print(term.parentMatchDirection == yarrBackward ? " backward" : "")
+            print(term.parentMatchDirection == .backward ? " backward" : "")
             dumpFrameLocation(term)
         case .parentheticalAssertionEnd:
             nesting &-= 1
@@ -1619,6 +1496,11 @@ enum ByteCode {
     static let infoParentMatchDirectionShift: UInt32 = 20
     static let infoQuantityTypeShift: UInt32 = 21
 
+    // The class header word's bits: anyCharacter, the widths from classWidthsShift, and whether it has a table.
+    static let classAnyCharacter: UInt32 = 1
+    static let classWidthsShift: UInt32 = 1
+    static let classHasTable: UInt32 = 1 << 3
+
     static let classHeader = 0
     static let classMatches8Count = 1
     static let classRanges8Count = 2
@@ -1631,10 +1513,10 @@ enum ByteCode {
 // The answers the class gives for the Latin-1 characters, found as a match finds them: from a table when it has one
 // (each table holds the class's matches and ranges), else by searching its matches and ranges, linearly up to six
 // entries and by binary search beyond.
-private func latin1Bitmap(_ characterClass: PatternCharacterClass, _ patternWords: Span<UInt32>) -> InlineArray<8, UInt32> {
+private func latin1Bitmap(_ characterClass: borrowing CharacterClassView) -> InlineArray<8, UInt32> {
     var bitmap = InlineArray<8, UInt32>(repeating: 0)
-    let matches = patternWords.extracting(characterClass.matches8)
-    let ranges = patternWords.extracting(characterClass.ranges8)
+    let matches = characterClass.matches8
+    let ranges = characterClass.ranges8
     if characterClass.anyCharacter {
         for i in bitmap.indices {
             bitmap[i] = ~0
@@ -1644,18 +1526,17 @@ private func latin1Bitmap(_ characterClass: PatternCharacterClass, _ patternWord
     // The searches below answer exactly whether a character is in the lists when the lists are sorted, as the
     // pattern's are: then the bits are set from the lists themselves. Otherwise each character is searched as the
     // matcher would.
-    if characterClass.hasTable || characterClass.hasLatin1Table || isSorted(matches, ranges) {
+    if characterClass.table != nil || characterClass.hasLatin1Table || isSorted(matches, ranges) {
         for i in matches.indices where matches[i] <= 0xFF {
             bitmap[Int(matches[i] >> 5)] |= 1 << (matches[i] & 31)
         }
-        var i = 0
-        while i + 1 < ranges.count {
-            if ranges[i] <= 0xFF && ranges[i] <= ranges[i + 1] {
-                for ch in ranges[i]...min(ranges[i + 1], 0xFF) {
+        for i in ranges.indices {
+            let range = ranges[i]
+            if range.begin <= 0xFF && range.begin <= range.end {
+                for ch in range.begin...min(range.end, 0xFF) {
                     bitmap[Int(ch >> 5)] |= 1 << (ch & 31)
                 }
             }
-            i += 2
         }
         return bitmap
     }
@@ -1666,7 +1547,7 @@ private func latin1Bitmap(_ characterClass: PatternCharacterClass, _ patternWord
 }
 
 // Whether the matches ascend and the ranges are ordered, each ending below the next one's start.
-private func isSorted(_ matches: Span<UInt32>, _ ranges: Span<UInt32>) -> Bool {
+private func isSorted(_ matches: Span<UInt32>, _ ranges: Span<CharacterRange>) -> Bool {
     var i = 1
     while i < matches.count {
         if matches[i - 1] > matches[i] {
@@ -1674,29 +1555,21 @@ private func isSorted(_ matches: Span<UInt32>, _ ranges: Span<UInt32>) -> Bool {
         }
         i += 1
     }
-    i = 0
-    while i + 1 < ranges.count {
-        if ranges[i] > ranges[i + 1] || (i + 2 < ranges.count && ranges[i + 1] >= ranges[i + 2]) {
-            return false
-        }
-        i += 2
+    for i in ranges.indices where ranges[i].begin > ranges[i].end || (i + 1 < ranges.count && ranges[i].end >= ranges[i + 1].begin) {
+        return false
     }
     return true
 }
 
-func characterClassRangesContain(_ ranges: Span<UInt32>, _ ch: UInt32) -> Bool {
-    var i = 0
-    while i < ranges.count {
-        if ch >= ranges[i] && ch <= ranges[i + 1] {
-            return true
-        }
-        i += 2
+func characterClassRangesContain(_ ranges: Span<CharacterRange>, _ ch: UInt32) -> Bool {
+    for i in ranges.indices where ch >= ranges[i].begin && ch <= ranges[i].end {
+        return true
     }
     return false
 }
 
-// testCharacterClass's search of a class's matches and ranges (pairs of begin and end).
-func searchCharacterClass(_ matches: Span<UInt32>, _ ranges: Span<UInt32>, _ ch: UInt32) -> Bool {
+// testCharacterClass's search of a class's matches and ranges.
+func searchCharacterClass(_ matches: Span<UInt32>, _ ranges: Span<CharacterRange>, _ ch: UInt32) -> Bool {
     let thresholdForBinarySearch = 6
     if !matches.isEmpty {
         if matches.count > thresholdForBinarySearch {
@@ -1723,15 +1596,15 @@ func searchCharacterClass(_ matches: Span<UInt32>, _ ranges: Span<UInt32>, _ ch:
             }
         }
     }
-    let rangeCount = ranges.count / 2
+    let rangeCount = ranges.count
     if rangeCount != 0 {
         if rangeCount > thresholdForBinarySearch {
             var low = 0
             var high = rangeCount - 1
             while low <= high {
                 let mid = low + (high - low) / 2
-                let rangeBeginDiff = Int32(bitPattern: ch &- ranges[2 * mid])
-                if rangeBeginDiff >= 0 && ch <= ranges[2 * mid + 1] {
+                let rangeBeginDiff = Int32(bitPattern: ch &- ranges[mid].begin)
+                if rangeBeginDiff >= 0 && ch <= ranges[mid].end {
                     return true
                 }
                 if rangeBeginDiff < 0 {
@@ -1753,7 +1626,7 @@ func searchCharacterClass(_ matches: Span<UInt32>, _ ranges: Span<UInt32>, _ ch:
 // When the body is one alternative that begins by checking its input and then reads one character or class, matched
 // once and forward: that term's index and where it reads from the start of a match. A start where the term does not
 // match fails there, before anything else runs, so the matcher skips to the next start where it does.
-private func bodyPrefilter(_ pattern: YarrPatternModel, _ body: ByteDisjunction) -> (term: Int, distance: UInt32)? {
+private func bodyPrefilter(_ pattern: borrowing YarrPatternModel, _ body: ByteDisjunction) -> (term: Int, distance: UInt32)? {
     if body.terms.count < 3 || pattern.flags & YarrFlag.sticky != 0 {
         return nil
     }
@@ -1761,7 +1634,7 @@ private func bodyPrefilter(_ pattern: YarrPatternModel, _ body: ByteDisjunction)
     let check = body.terms[1]
     // One alternative, not matched once through, then CheckInput, then the term, forward.
     if begin.type != .bodyAlternativeBegin || begin.alternativeNext != 0 || begin.onceThrough || check.type != .checkInput
-        || check.checkInputCount == 0 || check.matchDirection != yarrForward
+        || check.checkInputCount == 0 || check.matchDirection != .forward
     {
         return nil
     }
@@ -1775,7 +1648,7 @@ private func bodyPrefilter(_ pattern: YarrPatternModel, _ body: ByteDisjunction)
             index += 1
             continue
         }
-        if term.type == .parentheticalAssertionBegin && term.matchDirection == yarrBackward {
+        if term.type == .parentheticalAssertionBegin && term.matchDirection == .backward {
             let end = index + Int(term.c)
             if end < body.terms.count && body.terms[(index + 1)..<end].allSatisfy({ isSimpleLookbehindTerm($0.type) }) {
                 index = end + 1
@@ -1788,10 +1661,10 @@ private func bodyPrefilter(_ pattern: YarrPatternModel, _ body: ByteDisjunction)
         return nil
     }
     let first = body.terms[index]
-    if first.matchDirection != yarrForward || first.inputPosition > check.checkInputCount {
+    if first.matchDirection != .forward || first.inputPosition > check.checkInputCount {
         return nil
     }
-    let eitherUnicode = pattern.compileMode.eitherUnicode
+    let eitherUnicode = pattern.eitherUnicode
     switch first.type {
     case .patternCharacterOnce:
         let ch = first.patternCharacter
@@ -1826,10 +1699,10 @@ private func isSimpleLookbehindTerm(_ type: ByteTermType) -> Bool {
 }
 
 private func writeBytecode(
-    _ pattern: YarrPatternModel,
+    _ pattern: borrowing YarrPatternModel,
+    _ classes: ByteCompiledClasses,
     _ body: ByteDisjunction,
     _ allParenthesesInfo: [ByteDisjunction],
-    _ patternWords: Span<UInt32>,
     into words: inout JSC.Yarr.YarrCompiledWords
 ) {
     let base = words.size()
@@ -1845,14 +1718,15 @@ private func writeBytecode(
         offset += ByteCode.disjunctionHeaderSize + disjunction.terms.count * ByteCode.termStride
     }
     var classOffsets: [UInt32] = []
-    for characterClass in pattern.classes {
+    for reference in classes.references {
+        let characterClass = pattern[characterClass: reference]
         classOffsets.append(UInt32(offset))
         offset +=
-            ByteCode.classData + characterClass.matches8.count + characterClass.ranges8.count + characterClass.matches32.count
-            + characterClass.ranges32.count
+            ByteCode.classData + characterClass.matches8.count + 2 * characterClass.ranges8.count + characterClass.matches32.count
+            + 2 * characterClass.ranges32.count
     }
 
-    let ignoreCaseWordcharClass = pattern.compileMode.eitherUnicode ? pattern.wordUnicodeIgnoreCaseClass : pattern.wordcharClass
+    let ignoreCaseWordcharClass = pattern.eitherUnicode ? classes.wordUnicodeIgnoreCase : classes.wordchar
     words.reserve(.init(Int(base) + offset))
     put(pattern.flags)
     put(body.numSubpatterns)
@@ -1860,8 +1734,8 @@ private func writeBytecode(
     put(pattern.offsetsSize)
     put(pattern.numDuplicateNamedCaptureGroups)
     put(pattern.endAnchoredFixedSize)
-    put(classOffsets[Int(pattern.newlineClass)])
-    put(classOffsets[Int(pattern.wordcharClass)])
+    put(classOffsets[Int(classes.newline)])
+    put(classOffsets[Int(classes.wordchar)])
     put(classOffsets[Int(ignoreCaseWordcharClass)])
     put(UInt32(bodyOffset))
     put(UInt32(ByteCode.headerSize))
@@ -1888,8 +1762,8 @@ private func writeBytecode(
             if term.withOptionalLineTerminator {
                 info |= ByteCode.infoWithOptionalLineTerminator
             }
-            info |= UInt32(term.matchDirection) << ByteCode.infoMatchDirectionShift
-            info |= UInt32(term.parentMatchDirection) << ByteCode.infoParentMatchDirectionShift
+            info |= UInt32(term.matchDirection.rawValue) << ByteCode.infoMatchDirectionShift
+            info |= UInt32(term.parentMatchDirection.rawValue) << ByteCode.infoParentMatchDirectionShift
             info |= UInt32(term.quantityType.rawValue) << ByteCode.infoQuantityTypeShift
             put(info)
             put(term.inputPosition)
@@ -1907,60 +1781,80 @@ private func writeBytecode(
         }
     }
 
+    func putLists(_ characterClass: borrowing CharacterClassView) {
+        for i in characterClass.matches8.indices {
+            put(characterClass.matches8[i])
+        }
+        for i in characterClass.ranges8.indices {
+            put(characterClass.ranges8[i].begin)
+            put(characterClass.ranges8[i].end)
+        }
+        for i in characterClass.matches32.indices {
+            put(characterClass.matches32[i])
+        }
+        for i in characterClass.ranges32.indices {
+            put(characterClass.ranges32[i].begin)
+            put(characterClass.ranges32[i].end)
+        }
+    }
+
     putDisjunction(body)
     for disjunction in allParenthesesInfo {
         putDisjunction(disjunction)
     }
-    for characterClass in pattern.classes {
-        put((characterClass.anyCharacter ? 1 : 0) | (characterClass.widths << 1) | (characterClass.hasTable ? 8 : 0))
+    for reference in classes.references {
+        let characterClass = pattern[characterClass: reference]
+        put(
+            (characterClass.anyCharacter ? ByteCode.classAnyCharacter : 0)
+                | (UInt32(characterClass.characterWidths.rawValue) << ByteCode.classWidthsShift)
+                | (characterClass.table != nil ? ByteCode.classHasTable : 0)
+        )
         put(UInt32(characterClass.matches8.count))
-        put(UInt32(characterClass.ranges8.count / 2))
+        put(UInt32(characterClass.ranges8.count))
         put(UInt32(characterClass.matches32.count))
-        put(UInt32(characterClass.ranges32.count / 2))
-        let bitmap = latin1Bitmap(characterClass, patternWords)
+        put(UInt32(characterClass.ranges32.count))
+        let bitmap = latin1Bitmap(pattern[classView: characterClass])
         for i in bitmap.indices {
             put(bitmap[i])
         }
-        for i in characterClass.matches8 {
-            put(patternWords[i])
-        }
-        for i in characterClass.ranges8 {
-            put(patternWords[i])
-        }
-        for i in characterClass.matches32 {
-            put(patternWords[i])
-        }
-        for i in characterClass.ranges32 {
-            put(patternWords[i])
-        }
+        putLists(pattern[classView: characterClass])
     }
     precondition(words.size() - base == offset)
 }
 
-/// Frees the storage the bytecode compiler and the interpreter keep between calls: the pattern model, the term list
-/// and the spare frame storage. The next compile or match that needs storage allocates it again.
+/// Frees the storage the bytecode compiler, the interpreter, the JIT compile and the pattern constructor keep between
+/// calls.
+///
+/// That is the term list, the interpreter's frame storage, the JIT context's and generator's storage, and the pattern
+/// constructor's columns; the next compile or match that needs storage allocates it again.
 @_expose(Cxx)
 func yarrReleaseSpareStorage() {
-    spareModel.withLock { $0 = YarrPatternModel() }
     spareTermStorage.withLock { $0 = [] }
     releaseSpareFrameStorage()
+    releaseSpareContextStorage()
+    releaseSpareGeneratorStorage()
+    releaseSparePatternStorage()
 }
 
-/// Compiles a YarrPattern to bytecode.
-///
-/// `pattern` is the words of PatternWriter in YarrInterpreter.cpp, a Vector on byteCompile()'s stack that it owns
-/// and that nothing writes while this runs; its elements are integers. Returns an ErrorCode, the dump's byte count and
-/// bytes (four to a word; none unless `dump`), then the bytecode.
-// FIXME: Take a Span parameter once a std::span can cross safely (rdar://186723514).
-@_expose(Cxx)
-func yarrByteCompile(_ pattern: JSC.Yarr.YarrPatternWords, _ dump: Bool) -> JSC.Yarr.YarrCompiledWords {
-    let words = unsafe Span<UInt32>(_unsafeCxxSpan: pattern)
-    var model = YarrPatternModel()
-    spareModel.withLock { swap(&$0, &model) }
-    readPattern(words, into: &model)
-    var compiler = ByteCompiler(model)
+// Compiles the model with its classes; returns what yarrByteCompileModel returns.
+private func byteCompile(
+    _ pattern: consuming YarrPatternModel,
+    _ classes: ByteCompiledClasses,
+    classDumpTexts: [[UInt8]]?
+) -> JSC.Yarr.YarrCompiledWords {
+    var compiler = ByteCompiler(pattern, classes)
     let error = compiler.compile()
+    return byteCompiledWords(&compiler, error, classDumpTexts: classDumpTexts)
+}
 
+// byteCompile's result, out of line so that the frame the compile's recursion runs under does not hold the dumper's
+// and the writer's locals.
+@inline(never)
+private func byteCompiledWords(
+    _ compiler: inout ByteCompiler,
+    _ error: UInt32,
+    classDumpTexts: [[UInt8]]?
+) -> JSC.Yarr.YarrCompiledWords {
     var result = JSC.Yarr.YarrCompiledWords()
     result.push_back(error)
     if error != YarrErrorCode.noError {
@@ -1968,30 +1862,41 @@ func yarrByteCompile(_ pattern: JSC.Yarr.YarrPatternWords, _ dump: Bool) -> JSC.
         return result
     }
 
-    if dump {
-        var dumper = ByteTermDumper(pattern: model, allParenthesesInfo: compiler.allParenthesesInfo)
+    if let classDumpTexts {
+        var dumper = ByteTermDumper(
+            eitherUnicode: compiler.pattern.eitherUnicode,
+            classDumpTexts: classDumpTexts,
+            allParenthesesInfo: compiler.allParenthesesInfo
+        )
         dumper.dumpDisjunction(compiler.body)
-        result.push_back(UInt32(dumper.out.count))
-        var word: UInt32 = 0
-        for (i, byte) in dumper.out.enumerated() {
-            word |= UInt32(byte) << (8 * UInt32(i % 4))
-            if i % 4 == 3 {
-                result.push_back(word)
-                word = 0
-            }
-        }
-        if dumper.out.count % 4 != 0 {
-            result.push_back(word)
-        }
+        result.append(countedBytes: dumper.out)
     } else {
         result.push_back(0)
     }
 
-    writeBytecode(model, compiler.body, compiler.allParenthesesInfo, words, into: &result)
+    writeBytecode(compiler.pattern, compiler.classes, compiler.body, compiler.allParenthesesInfo, into: &result)
     compiler.returnTermStorage()
-    _ = consume compiler
-    if model.storageSize <= spareModelLimit {
-        spareModel.withLock { swap(&$0, &model) }
-    }
     return result
+}
+
+/// Compiles a pattern model to bytecode.
+///
+/// `pattern` is a model the pattern constructor built (a YarrPattern's, YarrKeptPattern.swift). Returns an
+/// ErrorCode, the dump's byte count and bytes (four to a word; none unless `dump`), then the bytecode.
+func yarrByteCompileModel(_ pattern: consuming YarrPatternModel, dump: Bool) -> JSC.Yarr.YarrCompiledWords {
+    let classes = ByteCompiledClasses(
+        pattern,
+        newline: .shared(.newline),
+        wordchar: .shared(.wordchar),
+        wordUnicodeIgnoreCase: .shared(.wordUnicodeIgnoreCaseChar)
+    )
+    let classDumpTexts = dump ? byteCompiledClassDumpTexts(pattern, classes) : nil
+    return byteCompile(pattern, classes, classDumpTexts: classDumpTexts)
+}
+
+// The dump texts of the bytecode's classes, in its order, out of line so that the frame the compile's recursion runs
+// under does not hold the dump's locals.
+@inline(never)
+private func byteCompiledClassDumpTexts(_ pattern: borrowing YarrPatternModel, _ classes: ByteCompiledClasses) -> [[UInt8]] {
+    classes.references.map { pattern.dumpText(characterClass: $0) }
 }

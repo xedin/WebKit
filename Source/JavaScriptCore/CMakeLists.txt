@@ -1652,10 +1652,14 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
     yarr/YarrErrorCode.h
     yarr/YarrFlags.h
     yarr/YarrInterpreter.h
+    yarr/YarrInterpreterSwiftTypes.h
     yarr/YarrJIT.h
+    yarr/YarrJITTestEntries.h
+    yarr/YarrJITTrapStepCase.h
     yarr/YarrMatchingContextHolder.h
     yarr/YarrParser.h
     yarr/YarrPattern.h
+    yarr/YarrSyntaxChecker.h
     yarr/YarrUnicodeProperties.h
 )
 
@@ -1699,6 +1703,22 @@ add_custom_command(
     VERBATIM)
 list(APPEND JavaScriptCore_HEADERS ${JavaScriptCore_DERIVED_SOURCES_DIR}/yarr/RegExpJitTables.h)
 WEBKIT_ADD_SOURCE_DEPENDENCIES(${CMAKE_CURRENT_SOURCE_DIR}/yarr/YarrPattern.cpp ${JavaScriptCore_DERIVED_SOURCES_DIR}/yarr/RegExpJitTables.h)
+
+#GENERATOR: "YarrJITAssemblerOperations.h" and its siblings: the Swift Yarr JIT's assembler forwarders
+set(JavaScriptCore_YARR_JIT_ASSEMBLER_FACADE_FILES
+    ${JavaScriptCore_DERIVED_SOURCES_DIR}/YarrJITAssemblerOperations.cpp
+    ${JavaScriptCore_DERIVED_SOURCES_DIR}/YarrJITAssemblerOperations.h
+    ${JavaScriptCore_DERIVED_SOURCES_DIR}/YarrJITAssemblerPrivateOperations.h
+    ${JavaScriptCore_DERIVED_SOURCES_DIR}/YarrJITContextOperations.swift
+)
+add_custom_command(
+    OUTPUT ${JavaScriptCore_YARR_JIT_ASSEMBLER_FACADE_FILES}
+    MAIN_DEPENDENCY ${CMAKE_CURRENT_SOURCE_DIR}/yarr/YarrJITAssemblerOperations.in
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/yarr/generateYarrJITAssemblerFacade.py
+    COMMAND ${PYTHON_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/yarr/generateYarrJITAssemblerFacade.py ${CMAKE_CURRENT_SOURCE_DIR}/yarr/YarrJITAssemblerOperations.in ${JavaScriptCore_DERIVED_SOURCES_DIR}
+    VERBATIM)
+WEBKIT_ADD_SOURCE_DEPENDENCIES(${CMAKE_CURRENT_SOURCE_DIR}/yarr/YarrJITSwiftAssembler.cpp "${JavaScriptCore_DERIVED_SOURCES_DIR}/YarrJITAssemblerOperations.cpp;${JavaScriptCore_DERIVED_SOURCES_DIR}/YarrJITAssemblerOperations.h;${JavaScriptCore_DERIVED_SOURCES_DIR}/YarrJITAssemblerPrivateOperations.h")
+WEBKIT_ADD_SOURCE_DEPENDENCIES(${CMAKE_CURRENT_SOURCE_DIR}/yarr/YarrJITTestEntries.cpp "${JavaScriptCore_DERIVED_SOURCES_DIR}/YarrJITAssemblerOperations.h;${JavaScriptCore_DERIVED_SOURCES_DIR}/YarrJITAssemblerPrivateOperations.h")
 
 add_custom_command(
     OUTPUT ${JavaScriptCore_DERIVED_SOURCES_DIR}/LexerUnicodePropertyTables.h

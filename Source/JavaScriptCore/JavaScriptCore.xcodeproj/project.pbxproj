@@ -1447,10 +1447,36 @@
 		865DA0C825B8960C00875772 /* SetPrivateBrandStatus.h in Headers */ = {isa = PBXBuildFile; fileRef = 865DA0C725B8960C00875772 /* SetPrivateBrandStatus.h */; };
 		866739D213BFDE710023D87C /* BigInteger.h in Headers */ = {isa = PBXBuildFile; fileRef = 866739D013BFDE710023D87C /* BigInteger.h */; };
 		866739D313BFDE710023D87C /* Uint16WithFraction.h in Headers */ = {isa = PBXBuildFile; fileRef = 866739D113BFDE710023D87C /* Uint16WithFraction.h */; };
-		86704B4312DB8A8100A9FE7B /* YarrSyntaxChecker.h in Headers */ = {isa = PBXBuildFile; fileRef = 86704B4112DB8A8100A9FE7B /* YarrSyntaxChecker.h */; };
+		86704B4312DB8A8100A9FE7B /* YarrSyntaxChecker.h in Headers */ = {isa = PBXBuildFile; fileRef = 86704B4112DB8A8100A9FE7B /* YarrSyntaxChecker.h */; settings = {ATTRIBUTES = (Private, ); }; };
 		B4C152F41E93449BA9C1565A /* YarrByteCompiler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3154603EA8F44BFDBC1F19BA /* YarrByteCompiler.swift */; };
 		448518380D684262A3243044 /* YarrInterpreterMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7369A0B408BD45CAB40FF17A /* YarrInterpreterMatcher.swift */; };
-		59940B1D602E4E2A8049A666 /* YarrInterpreterSwiftTypes.h in Headers */ = {isa = PBXBuildFile; fileRef = 5E7ED4319C0A4210B98BA371 /* YarrInterpreterSwiftTypes.h */; };
+		6EF862B09167479F9862343A /* YarrParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64EE5844CE94449F92489C3B /* YarrParser.swift */; };
+		77010882CD59601F90852D11 /* YarrJITSwiftAssembler.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 909119FB8750D655A6A3B711 /* YarrJITSwiftAssembler.cpp */; };
+		5CFFA79EE6E0D598454D82AC /* YarrJITTestEntries.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A0F2BE0E2C67EACA6CFEB8F1 /* YarrJITTestEntries.cpp */; };
+		066E0896160B773457237AB4 /* YarrJITTestEntries.h in Headers */ = {isa = PBXBuildFile; fileRef = 7EC62B47EDBD62223E497BEC /* YarrJITTestEntries.h */; settings = {ATTRIBUTES = (Private, ); }; };
+		F6D30525B19941B5A36CF325 /* YarrJITContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 678621C48D1443FF9E9810C2 /* YarrJITContext.swift */; };
+		6E0A3DDB86184B3C97C70F20 /* YarrJITGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81F1C5C9651B4710ADCA4740 /* YarrJITGenerator.swift */; };
+		B5A5B7799CD749D081D72DA8 /* YarrJITGenerator+BoyerMoore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38250100518A433E85A3A5FA /* YarrJITGenerator+BoyerMoore.swift */; };
+		0F7DC95C49414E058F65D841 /* YarrJITGenerator+SIMD.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BE9B0C6C079497797B5501E /* YarrJITGenerator+SIMD.swift */; };
+		77B2B93B39D34021A8D353D9 /* YarrJITGenerator+BoyerMooreScalar.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6B0BA5CDFCA4DA9A0911444 /* YarrJITGenerator+BoyerMooreScalar.swift */; };
+		42956653D2E74CC7963F05F4 /* YarrJITGenerator+Assertions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D494BE89B18A491190E8A991 /* YarrJITGenerator+Assertions.swift */; };
+		730C14AEF5AA49D28445CF0C /* YarrJITGenerator+BackReferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85D5B5C676734E26902E17A4 /* YarrJITGenerator+BackReferences.swift */; };
+		09CBAE13B1A048EB95592C37 /* YarrJITGenerator+Lookarounds.swift in Sources */ = {isa = PBXBuildFile; fileRef = 817C4C8B557F41F6B808CFDC /* YarrJITGenerator+Lookarounds.swift */; };
+		A508D7FDDC4342EE9D1DFF9D /* YarrJITGenerator+Parentheses.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF3286CB40A64F4BABAF5A71 /* YarrJITGenerator+Parentheses.swift */; };
+		E46A3AF218714DD3B12587AF /* YarrJITGenerator+Terms.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CC554FE558B460392ECF8CB /* YarrJITGenerator+Terms.swift */; };
+		563BA619D7AF5D4AF5EE9901 /* YarrJITContextOperations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BFF28690D1EF7927957D0B9 /* YarrJITContextOperations.swift */; };
+		99039133BFBA477A8BE308C4 /* YarrSyntaxChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64FC5B4E6311475B967DA150 /* YarrSyntaxChecker.swift */; };
+		5D8751F2D98C40CB9DF89436 /* YarrTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A45975ADCE2D4E719E7872A8 /* YarrTestSupport.swift */; };
+		99B38CB54DA8E6304EB3CDB1 /* YarrPattern.swift in Sources */ = {isa = PBXBuildFile; fileRef = F883D1F1F2742A81DEE867F1 /* YarrPattern.swift */; };
+		D76D05744176EA71E439F022 /* YarrCharacterClass.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8EFD361E8E1958401DE6238 /* YarrCharacterClass.swift */; };
+		F7DC8B32C9CF1E4548D4FE7E /* YarrFirstCharacterBitmap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94F6A34E4744EFF9A8E21088 /* YarrFirstCharacterBitmap.swift */; };
+		CF32B3DA500FB2595C04FAAD /* YarrPattern+Dump.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD7F2327DEA1C59B3C62A27F /* YarrPattern+Dump.swift */; };
+		A83046226A54DBDA1E2CB9D0 /* YarrPatternCreation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C89186C51F199A1042785F1 /* YarrPatternCreation.swift */; };
+		B8C6C656AFC957E0C215D2DF /* YarrCharacterClassConstructor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7E9A3D7EB61BBD14EF79D16 /* YarrCharacterClassConstructor.swift */; };
+		2A6DC7AD8287461C9AA72A15 /* YarrKeptPattern.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCA96B8BE1984BB99DA5F41A /* YarrKeptPattern.swift */; };
+		323D32A941F82F4C4105783B /* YarrPatternConstructor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6709961B7C7193C8A59C877A /* YarrPatternConstructor.swift */; };
+		59940B1D602E4E2A8049A666 /* YarrInterpreterSwiftTypes.h in Headers */ = {isa = PBXBuildFile; fileRef = 5E7ED4319C0A4210B98BA371 /* YarrInterpreterSwiftTypes.h */; settings = {ATTRIBUTES = (Private, ); }; };
+		82D6888D61D541CD89C3D80B /* YarrJITTrapStepCase.h in Headers */ = {isa = PBXBuildFile; fileRef = A6D50DEAD3ED416A97523825 /* YarrJITTrapStepCase.h */; settings = {ATTRIBUTES = (Private, ); }; };
 		86704B8512DBA33700A9FE7B /* YarrInterpreter.h in Headers */ = {isa = PBXBuildFile; fileRef = 86704B7E12DBA33700A9FE7B /* YarrInterpreter.h */; settings = {ATTRIBUTES = (Private, ); }; };
 		86704B8712DBA33700A9FE7B /* YarrJIT.h in Headers */ = {isa = PBXBuildFile; fileRef = 86704B8012DBA33700A9FE7B /* YarrJIT.h */; settings = {ATTRIBUTES = (Private, ); }; };
 		86704B8812DBA33700A9FE7B /* YarrParser.h in Headers */ = {isa = PBXBuildFile; fileRef = 86704B8112DBA33700A9FE7B /* YarrParser.h */; settings = {ATTRIBUTES = (Private, ); }; };
@@ -5214,7 +5240,37 @@
 		86704B4112DB8A8100A9FE7B /* YarrSyntaxChecker.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = YarrSyntaxChecker.h; path = yarr/YarrSyntaxChecker.h; sourceTree = "<group>"; };
 		3154603EA8F44BFDBC1F19BA /* YarrByteCompiler.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = YarrByteCompiler.swift; path = yarr/YarrByteCompiler.swift; sourceTree = "<group>"; };
 		7369A0B408BD45CAB40FF17A /* YarrInterpreterMatcher.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = YarrInterpreterMatcher.swift; path = yarr/YarrInterpreterMatcher.swift; sourceTree = "<group>"; };
+		64EE5844CE94449F92489C3B /* YarrParser.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = YarrParser.swift; path = yarr/YarrParser.swift; sourceTree = "<group>"; };
+		1B8925D106639CCDF2881576 /* YarrJITSwiftAssembler.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = YarrJITSwiftAssembler.h; path = yarr/YarrJITSwiftAssembler.h; sourceTree = "<group>"; };
+		2272C69A58E9C8EB1CA40B87 /* YarrJITSwiftAssemblerInlines.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = YarrJITSwiftAssemblerInlines.h; path = yarr/YarrJITSwiftAssemblerInlines.h; sourceTree = "<group>"; };
+		909119FB8750D655A6A3B711 /* YarrJITSwiftAssembler.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = YarrJITSwiftAssembler.cpp; path = yarr/YarrJITSwiftAssembler.cpp; sourceTree = "<group>"; };
+		A0F2BE0E2C67EACA6CFEB8F1 /* YarrJITTestEntries.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = YarrJITTestEntries.cpp; path = yarr/YarrJITTestEntries.cpp; sourceTree = "<group>"; };
+		7EC62B47EDBD62223E497BEC /* YarrJITTestEntries.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = YarrJITTestEntries.h; path = yarr/YarrJITTestEntries.h; sourceTree = "<group>"; };
+		678621C48D1443FF9E9810C2 /* YarrJITContext.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = YarrJITContext.swift; path = yarr/YarrJITContext.swift; sourceTree = "<group>"; };
+		81F1C5C9651B4710ADCA4740 /* YarrJITGenerator.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = YarrJITGenerator.swift; path = yarr/YarrJITGenerator.swift; sourceTree = "<group>"; };
+		D494BE89B18A491190E8A991 /* YarrJITGenerator+Assertions.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = "YarrJITGenerator+Assertions.swift"; path = "yarr/YarrJITGenerator+Assertions.swift"; sourceTree = "<group>"; };
+		85D5B5C676734E26902E17A4 /* YarrJITGenerator+BackReferences.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = "YarrJITGenerator+BackReferences.swift"; path = "yarr/YarrJITGenerator+BackReferences.swift"; sourceTree = "<group>"; };
+		817C4C8B557F41F6B808CFDC /* YarrJITGenerator+Lookarounds.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = "YarrJITGenerator+Lookarounds.swift"; path = "yarr/YarrJITGenerator+Lookarounds.swift"; sourceTree = "<group>"; };
+		38250100518A433E85A3A5FA /* YarrJITGenerator+BoyerMoore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = "YarrJITGenerator+BoyerMoore.swift"; path = "yarr/YarrJITGenerator+BoyerMoore.swift"; sourceTree = "<group>"; };
+		F6B0BA5CDFCA4DA9A0911444 /* YarrJITGenerator+BoyerMooreScalar.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = "YarrJITGenerator+BoyerMooreScalar.swift"; path = "yarr/YarrJITGenerator+BoyerMooreScalar.swift"; sourceTree = "<group>"; };
+		EF3286CB40A64F4BABAF5A71 /* YarrJITGenerator+Parentheses.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = "YarrJITGenerator+Parentheses.swift"; path = "yarr/YarrJITGenerator+Parentheses.swift"; sourceTree = "<group>"; };
+		1BE9B0C6C079497797B5501E /* YarrJITGenerator+SIMD.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = "YarrJITGenerator+SIMD.swift"; path = "yarr/YarrJITGenerator+SIMD.swift"; sourceTree = "<group>"; };
+		8CC554FE558B460392ECF8CB /* YarrJITGenerator+Terms.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = "YarrJITGenerator+Terms.swift"; path = "yarr/YarrJITGenerator+Terms.swift"; sourceTree = "<group>"; };
+		DB145F35437923530DC61158 /* YarrJITAssemblerOperations.in */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = YarrJITAssemblerOperations.in; path = yarr/YarrJITAssemblerOperations.in; sourceTree = "<group>"; };
+		9A12ECBC99BCC99078D3B9FC /* generateYarrJITAssemblerFacade.py */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.script.python; name = generateYarrJITAssemblerFacade.py; path = yarr/generateYarrJITAssemblerFacade.py; sourceTree = "<group>"; };
+		6BFF28690D1EF7927957D0B9 /* YarrJITContextOperations.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = YarrJITContextOperations.swift; sourceTree = "<group>"; };
+		64FC5B4E6311475B967DA150 /* YarrSyntaxChecker.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = YarrSyntaxChecker.swift; path = yarr/YarrSyntaxChecker.swift; sourceTree = "<group>"; };
+		A45975ADCE2D4E719E7872A8 /* YarrTestSupport.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = YarrTestSupport.swift; path = yarr/YarrTestSupport.swift; sourceTree = "<group>"; };
+		F883D1F1F2742A81DEE867F1 /* YarrPattern.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = YarrPattern.swift; path = yarr/YarrPattern.swift; sourceTree = "<group>"; };
+		A8EFD361E8E1958401DE6238 /* YarrCharacterClass.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = YarrCharacterClass.swift; path = yarr/YarrCharacterClass.swift; sourceTree = "<group>"; };
+		94F6A34E4744EFF9A8E21088 /* YarrFirstCharacterBitmap.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = YarrFirstCharacterBitmap.swift; path = yarr/YarrFirstCharacterBitmap.swift; sourceTree = "<group>"; };
+		AD7F2327DEA1C59B3C62A27F /* YarrPattern+Dump.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = "YarrPattern+Dump.swift"; path = "yarr/YarrPattern+Dump.swift"; sourceTree = "<group>"; };
+		4C89186C51F199A1042785F1 /* YarrPatternCreation.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = YarrPatternCreation.swift; path = yarr/YarrPatternCreation.swift; sourceTree = "<group>"; };
+		C7E9A3D7EB61BBD14EF79D16 /* YarrCharacterClassConstructor.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = YarrCharacterClassConstructor.swift; path = yarr/YarrCharacterClassConstructor.swift; sourceTree = "<group>"; };
+		FCA96B8BE1984BB99DA5F41A /* YarrKeptPattern.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = YarrKeptPattern.swift; path = yarr/YarrKeptPattern.swift; sourceTree = "<group>"; };
+		6709961B7C7193C8A59C877A /* YarrPatternConstructor.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = YarrPatternConstructor.swift; path = yarr/YarrPatternConstructor.swift; sourceTree = "<group>"; };
 		5E7ED4319C0A4210B98BA371 /* YarrInterpreterSwiftTypes.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = YarrInterpreterSwiftTypes.h; path = yarr/YarrInterpreterSwiftTypes.h; sourceTree = "<group>"; };
+		A6D50DEAD3ED416A97523825 /* YarrJITTrapStepCase.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = YarrJITTrapStepCase.h; path = yarr/YarrJITTrapStepCase.h; sourceTree = "<group>"; };
 		86704B7D12DBA33700A9FE7B /* YarrInterpreter.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = YarrInterpreter.cpp; path = yarr/YarrInterpreter.cpp; sourceTree = "<group>"; };
 		86704B7E12DBA33700A9FE7B /* YarrInterpreter.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = YarrInterpreter.h; path = yarr/YarrInterpreter.h; sourceTree = "<group>"; };
 		86704B7F12DBA33700A9FE7B /* YarrJIT.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = YarrJIT.cpp; path = yarr/YarrJIT.cpp; sourceTree = "<group>"; };
@@ -8605,6 +8661,7 @@
 				AD2FCC131DB59C5900B3E736 /* WebAssemblyRuntimeErrorPrototype.lut.h */,
 				AD2FCC141DB59C5900B3E736 /* WebAssemblyTableConstructor.lut.h */,
 				AD2FCC151DB59C5900B3E736 /* WebAssemblyTablePrototype.lut.h */,
+				6BFF28690D1EF7927957D0B9 /* YarrJITContextOperations.swift */,
 			);
 			name = "Derived Sources";
 			path = DerivedSources/JavaScriptCore;
@@ -10023,6 +10080,7 @@
 			children = (
 				A718F8211178EB4B002465A7 /* create_regex_tables */,
 				65A946131C8E9F2000A7209A /* generateYarrCanonicalizeUnicode */,
+				9A12ECBC99BCC99078D3B9FC /* generateYarrJITAssemblerFacade.py */,
 				65DA90461F87052A009BC546 /* generateYarrUnicodePropertyTables.py */,
 				442FBD852149D1E00073519C /* hasher.py */,
 				A57D23EB1891B5540031C7FA /* RegularExpression.cpp */,
@@ -10031,10 +10089,13 @@
 				863C6D991521111200585E4E /* YarrCanonicalize.h */,
 				863C6D981521111200585E4E /* YarrCanonicalizeUCS2.cpp */,
 				863C6D9A1521111200585E4E /* YarrCanonicalizeUCS2.js */,
+				A8EFD361E8E1958401DE6238 /* YarrCharacterClass.swift */,
+				C7E9A3D7EB61BBD14EF79D16 /* YarrCharacterClassConstructor.swift */,
 				65C6BEDF21128C3B006849C3 /* YarrDisassembler.cpp */,
 				65C6BEE021128C3B006849C3 /* YarrDisassembler.h */,
 				E3282BB91FE930A300EDAF71 /* YarrErrorCode.cpp */,
 				E3282BBA1FE930A400EDAF71 /* YarrErrorCode.h */,
+				94F6A34E4744EFF9A8E21088 /* YarrFirstCharacterBitmap.swift */,
 				A3FF9BC62234746600B1A9AB /* YarrFlags.cpp */,
 				A3FF9BC52234746600B1A9AB /* YarrFlags.h */,
 				3154603EA8F44BFDBC1F19BA /* YarrByteCompiler.swift */,
@@ -10044,13 +10105,38 @@
 				5E7ED4319C0A4210B98BA371 /* YarrInterpreterSwiftTypes.h */,
 				86704B7F12DBA33700A9FE7B /* YarrJIT.cpp */,
 				86704B8012DBA33700A9FE7B /* YarrJIT.h */,
+				DB145F35437923530DC61158 /* YarrJITAssemblerOperations.in */,
+				678621C48D1443FF9E9810C2 /* YarrJITContext.swift */,
+				D494BE89B18A491190E8A991 /* YarrJITGenerator+Assertions.swift */,
+				85D5B5C676734E26902E17A4 /* YarrJITGenerator+BackReferences.swift */,
+				38250100518A433E85A3A5FA /* YarrJITGenerator+BoyerMoore.swift */,
+				F6B0BA5CDFCA4DA9A0911444 /* YarrJITGenerator+BoyerMooreScalar.swift */,
+				817C4C8B557F41F6B808CFDC /* YarrJITGenerator+Lookarounds.swift */,
+				EF3286CB40A64F4BABAF5A71 /* YarrJITGenerator+Parentheses.swift */,
+				1BE9B0C6C079497797B5501E /* YarrJITGenerator+SIMD.swift */,
+				8CC554FE558B460392ECF8CB /* YarrJITGenerator+Terms.swift */,
+				81F1C5C9651B4710ADCA4740 /* YarrJITGenerator.swift */,
 				653BC43E26D013A600D8BE20 /* YarrJITRegisters.h */,
+				909119FB8750D655A6A3B711 /* YarrJITSwiftAssembler.cpp */,
+				1B8925D106639CCDF2881576 /* YarrJITSwiftAssembler.h */,
+				2272C69A58E9C8EB1CA40B87 /* YarrJITSwiftAssemblerInlines.h */,
+				A0F2BE0E2C67EACA6CFEB8F1 /* YarrJITTestEntries.cpp */,
+				7EC62B47EDBD62223E497BEC /* YarrJITTestEntries.h */,
+				A6D50DEAD3ED416A97523825 /* YarrJITTrapStepCase.h */,
+				FCA96B8BE1984BB99DA5F41A /* YarrKeptPattern.swift */,
 				E3F0FC9426A11B4A0099FFA0 /* YarrMatchingContextHolder.h */,
 				86704B8112DBA33700A9FE7B /* YarrParser.h */,
+				64EE5844CE94449F92489C3B /* YarrParser.swift */,
+				AD7F2327DEA1C59B3C62A27F /* YarrPattern+Dump.swift */,
 				86704B8212DBA33700A9FE7B /* YarrPattern.cpp */,
 				86704B8312DBA33700A9FE7B /* YarrPattern.h */,
+				F883D1F1F2742A81DEE867F1 /* YarrPattern.swift */,
+				6709961B7C7193C8A59C877A /* YarrPatternConstructor.swift */,
+				4C89186C51F199A1042785F1 /* YarrPatternCreation.swift */,
 				86704B4012DB8A8100A9FE7B /* YarrSyntaxChecker.cpp */,
 				86704B4112DB8A8100A9FE7B /* YarrSyntaxChecker.h */,
+				64FC5B4E6311475B967DA150 /* YarrSyntaxChecker.swift */,
+				A45975ADCE2D4E719E7872A8 /* YarrTestSupport.swift */,
 				6571E9582AF35AA2009DF224 /* YarrTZoneImpls.cpp */,
 				659CDA591F67509800D3E53F /* YarrUnicodeProperties.cpp */,
 				659CDA5A1F67509800D3E53F /* YarrUnicodeProperties.h */,
@@ -13295,6 +13381,8 @@
 				59940B1D602E4E2A8049A666 /* YarrInterpreterSwiftTypes.h in Headers */,
 				86704B8712DBA33700A9FE7B /* YarrJIT.h in Headers */,
 				653BC43F26D013A600D8BE20 /* YarrJITRegisters.h in Headers */,
+				066E0896160B773457237AB4 /* YarrJITTestEntries.h in Headers */,
+				82D6888D61D541CD89C3D80B /* YarrJITTrapStepCase.h in Headers */,
 				E3F0FC9526A11B4A0099FFA0 /* YarrMatchingContextHolder.h in Headers */,
 				86704B8812DBA33700A9FE7B /* YarrParser.h in Headers */,
 				86704B8A12DBA33700A9FE7B /* YarrPattern.h in Headers */,
@@ -14510,6 +14598,30 @@
 				B16D00010000000000000006 /* JSBigIntDigits.swift in Sources */,
 				B4C152F41E93449BA9C1565A /* YarrByteCompiler.swift in Sources */,
 				448518380D684262A3243044 /* YarrInterpreterMatcher.swift in Sources */,
+				6EF862B09167479F9862343A /* YarrParser.swift in Sources */,
+				77010882CD59601F90852D11 /* YarrJITSwiftAssembler.cpp in Sources */,
+				5CFFA79EE6E0D598454D82AC /* YarrJITTestEntries.cpp in Sources */,
+				F6D30525B19941B5A36CF325 /* YarrJITContext.swift in Sources */,
+				6E0A3DDB86184B3C97C70F20 /* YarrJITGenerator.swift in Sources */,
+				42956653D2E74CC7963F05F4 /* YarrJITGenerator+Assertions.swift in Sources */,
+				730C14AEF5AA49D28445CF0C /* YarrJITGenerator+BackReferences.swift in Sources */,
+				B5A5B7799CD749D081D72DA8 /* YarrJITGenerator+BoyerMoore.swift in Sources */,
+				77B2B93B39D34021A8D353D9 /* YarrJITGenerator+BoyerMooreScalar.swift in Sources */,
+				09CBAE13B1A048EB95592C37 /* YarrJITGenerator+Lookarounds.swift in Sources */,
+				A508D7FDDC4342EE9D1DFF9D /* YarrJITGenerator+Parentheses.swift in Sources */,
+				0F7DC95C49414E058F65D841 /* YarrJITGenerator+SIMD.swift in Sources */,
+				E46A3AF218714DD3B12587AF /* YarrJITGenerator+Terms.swift in Sources */,
+				563BA619D7AF5D4AF5EE9901 /* YarrJITContextOperations.swift in Sources */,
+				99039133BFBA477A8BE308C4 /* YarrSyntaxChecker.swift in Sources */,
+				5D8751F2D98C40CB9DF89436 /* YarrTestSupport.swift in Sources */,
+				99B38CB54DA8E6304EB3CDB1 /* YarrPattern.swift in Sources */,
+				D76D05744176EA71E439F022 /* YarrCharacterClass.swift in Sources */,
+				F7DC8B32C9CF1E4548D4FE7E /* YarrFirstCharacterBitmap.swift in Sources */,
+				CF32B3DA500FB2595C04FAAD /* YarrPattern+Dump.swift in Sources */,
+				A83046226A54DBDA1E2CB9D0 /* YarrPatternCreation.swift in Sources */,
+				B8C6C656AFC957E0C215D2DF /* YarrCharacterClassConstructor.swift in Sources */,
+				2A6DC7AD8287461C9AA72A15 /* YarrKeptPattern.swift in Sources */,
+				323D32A941F82F4C4105783B /* YarrPatternConstructor.swift in Sources */,
 				B16D00010000000000000012 /* JSBigIntDigitsAddSub.swift in Sources */,
 				B16D00010000000000000014 /* JSBigIntDigitsDivide.swift in Sources */,
 				B16D0001000000000000001A /* JSBigIntDigitsFFT.swift in Sources */,

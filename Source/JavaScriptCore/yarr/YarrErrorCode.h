@@ -27,6 +27,7 @@
 #pragma once
 
 #include <JavaScriptCore/JSExportMacros.h>
+#include <wtf/Assertions.h>
 #include <wtf/Forward.h>
 
 namespace JSC {
@@ -96,5 +97,12 @@ inline bool hasHardError(ErrorCode errorCode)
     return hasError(errorCode) && errorCode < ErrorCode::TooManyDisjunctions;
 }
 JS_EXPORT_PRIVATE JSObject* errorToThrow(JSGlobalObject*, ErrorCode);
+
+// An ErrorCode the Swift side returns as its raw value.
+inline ErrorCode errorCodeFromSwift(uint32_t errorCode)
+{
+    RELEASE_ASSERT(errorCode <= static_cast<uint32_t>(ErrorCode::TooManyDisjunctions));
+    return static_cast<ErrorCode>(errorCode);
+}
 
 } } // namespace JSC::Yarr

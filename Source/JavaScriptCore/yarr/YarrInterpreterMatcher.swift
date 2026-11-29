@@ -41,23 +41,6 @@ private enum MatchResult {
     case errorNoMemory
 }
 
-@inline(always)
-private func isBMP(_ c: UInt32) -> Bool { c <= 0xFFFF }
-@inline(always)
-private func isLeadSurrogate(_ c: UInt32) -> Bool { c & 0xFFFF_FC00 == 0xD800 }
-@inline(always)
-private func isTrailSurrogate(_ c: UInt32) -> Bool { c & 0xFFFF_FC00 == 0xDC00 }
-@inline(always)
-private func supplementary(_ lead: UInt32, _ trail: UInt32) -> UInt32 {
-    (lead << 10) &+ trail &- ((0xD800 << 10) &+ 0xDC00 &- 0x10000)
-}
-@inline(always)
-private func isASCII(_ c: UInt32) -> Bool { c < 0x80 }
-@inline(always)
-private func toASCIIUpper(_ c: UInt32) -> UInt32 {
-    c >= UInt32(UInt8(ascii: "a")) && c <= UInt32(UInt8(ascii: "z")) ? c & ~0x20 : c
-}
-
 // The capacity accounting of WTF's BumpPointerPool at Options::maxRegExpStackSize(), so that a match runs out of
 // frame capacity, and fails with ErrorNoMemory, at the point where that allocator would: pools of at least a page,
 // each a power of two that holds a pool header, chained until the capacity is spent, and unwound in order.
@@ -202,7 +185,7 @@ private let spareFrameStorage = Mutex<UniqueArray<UniqueArray<UInt>>>(UniqueArra
 
 // Frees the spare frame storage (yarrReleaseSpareStorage in YarrByteCompiler.swift).
 func releaseSpareFrameStorage() {
-    spareFrameStorage.withLock { $0.removeAll() }
+    spareFrameStorage.withLock { $0 = UniqueArray() }
 }
 private let spareFrameStorageCount = 2
 private let spareFrameStorageWords = 4096
@@ -293,9 +276,9 @@ private struct Term: ~Escapable {
     @inline(always)
     var quantityType: QuantifierType { QuantifierType(rawValue: UInt8(truncatingIfNeeded: info >> ByteCode.infoQuantityTypeShift) & 3)! }
     @inline(always)
-    var matchDirection: UInt8 { UInt8(truncatingIfNeeded: info >> ByteCode.infoMatchDirectionShift) & 1 }
+    var matchDirection: YarrMatchDirection { (info >> ByteCode.infoMatchDirectionShift) & 1 == 0 ? .forward : .backward }
     @inline(always)
-    var parentMatchDirection: UInt8 { UInt8(truncatingIfNeeded: info >> ByteCode.infoParentMatchDirectionShift) & 1 }
+    var parentMatchDirection: YarrMatchDirection { (info >> ByteCode.infoParentMatchDirectionShift) & 1 == 0 ? .forward : .backward }
     @inline(always)
     var capture: Bool { info & ByteCode.infoCapture != 0 }
     @inline(always)
@@ -771,13 +754,13 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
     @inline(always)
     func unit(_ index: UInt32) -> UInt32 { UInt32(truncatingIfNeeded: input[Int(index)]) }
 
-    static func positionAt(_ direction: UInt8, _ position: UInt32, _ negativePositionOffset: UInt32) -> UInt32 {
-        direction == yarrForward ? position &- negativePositionOffset : position &+ negativePositionOffset
+    static func positionAt(_ direction: YarrMatchDirection, _ position: UInt32, _ negativePositionOffset: UInt32) -> UInt32 {
+        direction == .forward ? position &- negativePositionOffset : position &+ negativePositionOffset
     }
 
     @inline(always)
-    func positionAt(_ direction: UInt8, _ negativePositionOffset: UInt32) -> UInt32 {
-        if direction == yarrForward {
+    func positionAt(_ direction: YarrMatchDirection, _ negativePositionOffset: UInt32) -> UInt32 {
+        if direction == .forward {
             precondition(pos >= negativePositionOffset)
         } else {
             precondition(negativePositionOffset <= length &- pos)
@@ -788,23 +771,23 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
     // The index of the character a read at `negativePositionOffset` takes. positionAt()'s assertion is not repeated:
     // the offset is at most the input already checked, so the index is in bounds; a read out of bounds still traps.
     @inline(always)
-    func characterIndex(_ direction: UInt8, _ negativePositionOffset: UInt32) -> UInt32 {
+    func characterIndex(_ direction: YarrMatchDirection, _ negativePositionOffset: UInt32) -> UInt32 {
         let position = Self.positionAt(direction, pos, negativePositionOffset)
-        if direction == yarrForward {
+        if direction == .forward {
             return position
         }
         return position &- 1
     }
 
     @inline(always)
-    func readCodePoint(_ direction: UInt8, _ index: UInt32) -> UInt32 {
+    func readCodePoint(_ direction: YarrMatchDirection, _ index: UInt32) -> UInt32 {
         let result = unit(index)
         if !decodeSurrogatePairs {
             return result
         }
         let leadsPair = isLeadSurrogate(result) && index + 1 < length && isTrailSurrogate(unit(index + 1))
         let trailsPair = isTrailSurrogate(result) && index > 0 && isLeadSurrogate(unit(index - 1))
-        if direction == yarrForward {
+        if direction == .forward {
             if leadsPair {
                 return supplementary(result, unit(index + 1))
             }
@@ -823,12 +806,12 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
     }
 
     @inline(__always)
-    func readCheckedDontAdvance(_ direction: UInt8, _ negativePositionOffset: UInt32) -> UInt32 {
+    func readCheckedDontAdvance(_ direction: YarrMatchDirection, _ negativePositionOffset: UInt32) -> UInt32 {
         readCodePoint(direction, characterIndex(direction, negativePositionOffset))
     }
 
     @inline(always)
-    mutating func readChecked(_ direction: UInt8, _ negativePositionOffset: UInt32) -> UInt32 {
+    mutating func readChecked(_ direction: YarrMatchDirection, _ negativePositionOffset: UInt32) -> UInt32 {
         let result = readCheckedDontAdvance(direction, negativePositionOffset)
         if result == errorCodePoint || isBMP(result) {
             return result
@@ -839,20 +822,20 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
         return result
     }
 
-    func readSurrogatePairChecked(_ direction: UInt8, _ negativePositionOffset: UInt32) -> UInt32 {
+    func readSurrogatePairChecked(_ direction: YarrMatchDirection, _ negativePositionOffset: UInt32) -> UInt32 {
         let result = readCheckedDontAdvance(direction, negativePositionOffset)
         return isBMP(result) ? errorCodePoint : result
     }
 
     func reread(_ from: UInt32) -> UInt32 {
-        readCodePoint(yarrForward, from)
+        readCodePoint(.forward, from)
     }
 
     var atEnd: Bool { pos == length }
 
     @inline(always)
-    mutating func checkInput(_ direction: UInt8, _ count: UInt32) -> Bool {
-        if direction == yarrForward {
+    mutating func checkInput(_ direction: YarrMatchDirection, _ count: UInt32) -> Bool {
+        if direction == .forward {
             let newPos = pos &+ count
             if newPos <= length && newPos >= pos {
                 pos = newPos
@@ -868,8 +851,8 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
     }
 
     @inline(always)
-    mutating func uncheckInput(_ direction: UInt8, _ count: UInt32) {
-        if direction == yarrForward {
+    mutating func uncheckInput(_ direction: YarrMatchDirection, _ count: UInt32) {
+        if direction == .forward {
             precondition(pos >= count)
             pos -= count
             return
@@ -879,12 +862,12 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
     }
 
     @inline(__always)
-    mutating func uncheckCodePoint(_ direction: UInt8, _ negativePositionOffset: UInt32) {
+    mutating func uncheckCodePoint(_ direction: YarrMatchDirection, _ negativePositionOffset: UInt32) {
         uncheckInput(direction, 1)
         if !decodeSurrogatePairs {
             return
         }
-        if !isBMP(readCodePoint(direction == yarrForward ? yarrBackward : yarrForward, characterIndex(direction, negativePositionOffset))) {
+        if !isBMP(readCodePoint(direction == .forward ? .backward : .forward, characterIndex(direction, negativePositionOffset))) {
             uncheckInput(direction, 1)
         }
     }
@@ -907,7 +890,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
     @inline(never)
     func testCharacterClassBeyondLatin1(_ characterClass: Int, _ ch: UInt32) -> Bool {
         let header = code[characterClass + ByteCode.classHeader]
-        if header & 1 != 0 {
+        if header & ByteCode.classAnyCharacter != 0 {
             return true
         }
 
@@ -919,7 +902,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
         let rangesCount = Int(code[characterClass + ByteCode.classRanges32Count])
 
         // A class with a table answered every BMP character from it, and its table holds its matches and ranges.
-        if header & 8 != 0 && ch <= 0xFFFF {
+        if header & ByteCode.classHasTable != 0 && ch <= 0xFFFF {
             return linearSearchMatches(matches, matchesCount, ch) || linearSearchRanges(ranges, rangesCount, ch)
         }
 
@@ -1002,13 +985,14 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
     }
 
     func hasOnlyNonBMPCharacters(_ characterClass: Int) -> Bool {
-        (code[characterClass + ByteCode.classHeader] >> 1) & 3 == 2
+        let widths = UInt8(truncatingIfNeeded: code[characterClass + ByteCode.classHeader] >> ByteCode.classWidthsShift)
+        return CharacterClassWidths(rawValue: widths & CharacterClassWidths.hasBothBMPAndNonBMP.rawValue) == .hasNonBMPChars
     }
 
     // MARK: Matching terms
 
     @inline(always)
-    mutating func check(_ kind: Check, _ t: Term, _ direction: UInt8, _ negativeInputOffset: UInt32) -> Bool {
+    mutating func check(_ kind: Check, _ t: Term, _ direction: YarrMatchDirection, _ negativeInputOffset: UInt32) -> Bool {
         switch kind {
         case .character:
             return t.patternCharacter == readChecked(direction, negativeInputOffset)
@@ -1038,7 +1022,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
 
     // `stride` is how many characters' input positions each repetition moves the check.
     @inline(always)
-    mutating func matchFixedCount(_ kind: Check, _ t: Term, _ direction: UInt8, stride: UInt32 = 1) -> Bool {
+    mutating func matchFixedCount(_ kind: Check, _ t: Term, _ direction: YarrMatchDirection, stride: UInt32 = 1) -> Bool {
         let position = pos // May need to back out reading a surrogate pair.
         let inputPosition = t.inputPosition
         var matchAmount: UInt32 = 0
@@ -1053,7 +1037,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
     }
 
     @inline(always)
-    mutating func matchGreedy(_ kind: Check, _ t: Term, _ context: Int, _ direction: UInt8) {
+    mutating func matchGreedy(_ kind: Check, _ t: Term, _ context: Int, _ direction: YarrMatchDirection) {
         var position = pos // May need to back out reading a surrogate pair.
         var matchAmount: UInt32 = 0
         while matchAmount < t.quantityMaxCount && checkInput(direction, 1) {
@@ -1068,7 +1052,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
     }
 
     @inline(always)
-    mutating func backtrackNonGreedy(_ kind: Check, _ t: Term, _ context: Int, _ direction: UInt8) -> Bool {
+    mutating func backtrackNonGreedy(_ kind: Check, _ t: Term, _ context: Int, _ direction: YarrMatchDirection) -> Bool {
         // The count, read once: below quantityMaxCount, a UInt32, so adding one cannot overflow.
         let matchAmount = frame(context, t, Slot.matchAmount)
         if matchAmount < UInt(t.quantityMaxCount) && checkInput(direction, 1) {
@@ -1081,7 +1065,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
         return false
     }
 
-    mutating func tryConsumeBackReference(_ matchBegin: UInt32, _ matchEnd: UInt32, _ t: Term, _ direction: UInt8) -> Bool {
+    mutating func tryConsumeBackReference(_ matchBegin: UInt32, _ matchEnd: UInt32, _ t: Term, _ direction: YarrMatchDirection) -> Bool {
         let matchSize = matchEnd &- matchBegin
         if !checkInput(direction, matchSize) {
             return false
@@ -1091,7 +1075,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
         while i < matchSize {
             defer { i &+= 1 }
             let negativeInputOffset = t.inputPosition &+ matchSize &- i
-            let oldCh = readCodePoint(direction, direction == yarrForward ? matchBegin &+ i : matchEnd &- 1 &- i)
+            let oldCh = readCodePoint(direction, direction == .forward ? matchBegin &+ i : matchEnd &- 1 &- i)
             let ch: UInt32
             if !isBMP(oldCh) {
                 ch = readSurrogatePairChecked(direction, negativeInputOffset)
@@ -1127,13 +1111,13 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
     @inline(__always)
     func matchAssertionBOL(_ t: Term) -> Bool {
         let position = positionAt(t.matchDirection, t.inputPosition)
-        return position == 0 || (t.multiline && testCharacterClass(newlineClass, readCodePoint(yarrBackward, position - 1)))
+        return position == 0 || (t.multiline && testCharacterClass(newlineClass, readCodePoint(.backward, position - 1)))
     }
 
     @inline(__always)
     func matchAssertionEOL(_ t: Term) -> Bool {
         let position = positionAt(t.matchDirection, t.inputPosition)
-        return position == length || (t.multiline && testCharacterClass(newlineClass, readCodePoint(yarrForward, position)))
+        return position == length || (t.multiline && testCharacterClass(newlineClass, readCodePoint(.forward, position)))
     }
 
     @inline(__always)
@@ -1156,7 +1140,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
             return true
         }
 
-        let ch = readCodePoint(yarrForward, assertionPos)
+        let ch = readCodePoint(.forward, assertionPos)
         if !testCharacterClass(newlineClass, ch) {
             return false
         }
@@ -1178,15 +1162,15 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
         let position = positionAt(t.matchDirection, t.inputPosition)
         let boundaryCharacterClass = t.ignoreCase ? ignoreCaseWordcharClass : wordcharClass
 
-        let prevIsWordchar = position != 0 && testCharacterClass(boundaryCharacterClass, readCodePoint(yarrBackward, position - 1))
-        let readIsWordchar = position != length && testCharacterClass(boundaryCharacterClass, readCodePoint(yarrForward, position))
+        let prevIsWordchar = position != 0 && testCharacterClass(boundaryCharacterClass, readCodePoint(.backward, position - 1))
+        let readIsWordchar = position != length && testCharacterClass(boundaryCharacterClass, readCodePoint(.forward, position))
 
         let wordBoundary = prevIsWordchar != readIsWordchar
         return t.invert ? !wordBoundary : wordBoundary
     }
 
     @inline(always)
-    mutating func backtrackPatternCharacter(_ t: Term, _ context: Int, _ direction: UInt8) -> Bool {
+    mutating func backtrackPatternCharacter(_ t: Term, _ context: Int, _ direction: YarrMatchDirection) -> Bool {
         switch t.quantityType {
         case .fixedCount:
             break
@@ -1203,7 +1187,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
     }
 
     @inline(always)
-    mutating func backtrackPatternCasedCharacter(_ t: Term, _ context: Int, _ direction: UInt8) -> Bool {
+    mutating func backtrackPatternCasedCharacter(_ t: Term, _ context: Int, _ direction: YarrMatchDirection) -> Bool {
         switch t.quantityType {
         case .fixedCount:
             break
@@ -1220,7 +1204,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
     }
 
     @inline(always)
-    mutating func matchCharacterClass(_ t: Term, _ context: Int, _ direction: UInt8) -> Bool {
+    mutating func matchCharacterClass(_ t: Term, _ context: Int, _ direction: YarrMatchDirection) -> Bool {
         switch t.quantityType {
         case .fixedCount:
             if !isEitherUnicodeCompilation {
@@ -1250,7 +1234,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
     }
 
     @inline(always)
-    mutating func backtrackCharacterClass(_ t: Term, _ context: Int, _ direction: UInt8) -> Bool {
+    mutating func backtrackCharacterClass(_ t: Term, _ context: Int, _ direction: YarrMatchDirection) -> Bool {
         switch t.quantityType {
         case .fixedCount:
             if isEitherUnicodeCompilation {
@@ -1279,7 +1263,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
         return t.subpatternId
     }
 
-    mutating func matchBackReference(_ t: Term, _ context: Int, _ direction: UInt8) -> Bool {
+    mutating func matchBackReference(_ t: Term, _ context: Int, _ direction: YarrMatchDirection) -> Bool {
         // Initialize backtracking info first before we check for possible null matches.
         switch t.quantityType {
         case .nonGreedy:
@@ -1335,7 +1319,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
         }
     }
 
-    mutating func backtrackBackReference(_ t: Term, _ context: Int, _ direction: UInt8) -> Bool {
+    mutating func backtrackBackReference(_ t: Term, _ context: Int, _ direction: YarrMatchDirection) -> Bool {
         guard let subpatternId = backReferenceSubpatternId(t) else {
             // If we don't have a subpattern that matched, then the string to match is empty.
             return false
@@ -1372,7 +1356,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
     }
 
     @inline(always)
-    mutating func matchPatternCharacterFixed(_ t: Term, _ direction: UInt8) -> Bool {
+    mutating func matchPatternCharacterFixed(_ t: Term, _ direction: YarrMatchDirection) -> Bool {
         // One BMP character, or any character outside Unicode mode: one read and a compare. The read moves past a
         // surrogate pair it finds there, so a failed compare puts the position back.
         if t.quantityMaxCount == 1 && (!isEitherUnicodeCompilation || isBMP(t.patternCharacter)) {
@@ -1400,8 +1384,8 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
             let begin = Self.positionAt(direction, UInt32(truncatingIfNeeded: heapWord(disjunctionContext &+ Context.matchBegin)), t.inputPosition)
             let end = Self.positionAt(direction, UInt32(truncatingIfNeeded: heapWord(disjunctionContext &+ Context.matchEnd)), t.inputPosition)
             precondition(begin <= length && end <= length)
-            output[Int((subpatternId << 1) &+ UInt32(direction))] = begin
-            output[Int((subpatternId << 1) &+ 1 &- UInt32(direction))] = end
+            output[Int((subpatternId << 1) &+ UInt32(direction.rawValue))] = begin
+            output[Int((subpatternId << 1) &+ 1 &- UInt32(direction.rawValue))] = end
             let duplicateNamedGroupId = t.duplicateNamedGroupId
             if duplicateNamedGroupId != 0 {
                 // Record which of the duplicate named subpatterns matched.
@@ -1448,7 +1432,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
         if t.capture {
             let subpatternId = t.subpatternId
             // For Backward matches, the captured indexes are recorded end then start.
-            output[Int((subpatternId << 1) &+ UInt32(t.matchDirection))] = positionAt(t.matchDirection, t.inputPosition)
+            output[Int((subpatternId << 1) &+ UInt32(t.matchDirection.rawValue))] = positionAt(t.matchDirection, t.inputPosition)
         }
         return true
     }
@@ -1458,7 +1442,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
         if t.capture {
             let subpatternId = t.subpatternId
             // For Backward matches, the captured indexes are recorded end then start.
-            output[Int((subpatternId << 1) &+ 1 &- UInt32(t.matchDirection))] = positionAt(t.matchDirection, t.inputPosition)
+            output[Int((subpatternId << 1) &+ 1 &- UInt32(t.matchDirection.rawValue))] = positionAt(t.matchDirection, t.inputPosition)
             let duplicateNamedGroupId = t.duplicateNamedGroupId
             if duplicateNamedGroupId != 0 {
                 // Record which of the duplicate named subpatterns matched.
@@ -1510,7 +1494,7 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
                 // the same anyway! (We don't pre-check for greedy or non-greedy matches.)
                 let subpatternId = t.subpatternId
                 // For Backward matches, the captured indexes are recorded end then start.
-                output[Int((subpatternId << 1) &+ UInt32(t.matchDirection))] = positionAt(t.matchDirection, t.inputPosition)
+                output[Int((subpatternId << 1) &+ UInt32(t.matchDirection.rawValue))] = positionAt(t.matchDirection, t.inputPosition)
             }
             termIndex &-= t.parenthesesWidth
             return true
@@ -1960,14 +1944,14 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
                     matched = matchAssertionWordBoundary(t)
 
                 case .patternCharacterOnce, .patternCharacterFixed:
-                    matched = matchPatternCharacterFixed(t, yarrForward)
+                    matched = matchPatternCharacterFixed(t, .forward)
                 case .patternCharacterOnceBackward, .patternCharacterFixedBackward:
-                    matched = matchPatternCharacterFixed(t, yarrBackward)
+                    matched = matchPatternCharacterFixed(t, .backward)
                 case .patternCharacterGreedy:
-                    matchGreedy(.character, t, context, yarrForward)
+                    matchGreedy(.character, t, context, .forward)
                     matched = true
                 case .patternCharacterGreedyBackward:
-                    matchGreedy(.character, t, context, yarrBackward)
+                    matchGreedy(.character, t, context, .backward)
                     matched = true
 
                 case .patternCasedCharacterNonGreedy, .patternCasedCharacterNonGreedyBackward,
@@ -1977,24 +1961,24 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
                     matched = true
 
                 case .patternCasedCharacterOnce, .patternCasedCharacterFixed:
-                    matched = matchFixedCount(.casedCharacter, t, yarrForward)
+                    matched = matchFixedCount(.casedCharacter, t, .forward)
                 case .patternCasedCharacterOnceBackward, .patternCasedCharacterFixedBackward:
-                    matched = matchFixedCount(.casedCharacter, t, yarrBackward)
+                    matched = matchFixedCount(.casedCharacter, t, .backward)
                 case .patternCasedCharacterGreedy:
-                    matchGreedy(.casedCharacter, t, context, yarrForward)
+                    matchGreedy(.casedCharacter, t, context, .forward)
                     matched = true
                 case .patternCasedCharacterGreedyBackward:
-                    matchGreedy(.casedCharacter, t, context, yarrBackward)
+                    matchGreedy(.casedCharacter, t, context, .backward)
                     matched = true
 
                 case .characterClass:
-                    matched = matchCharacterClass(t, context, yarrForward)
+                    matched = matchCharacterClass(t, context, .forward)
                 case .characterClassBackward:
-                    matched = matchCharacterClass(t, context, yarrBackward)
+                    matched = matchCharacterClass(t, context, .backward)
                 case .backReference:
-                    matched = matchBackReference(t, context, yarrForward)
+                    matched = matchBackReference(t, context, .forward)
                 case .backReferenceBackward:
-                    matched = matchBackReference(t, context, yarrBackward)
+                    matched = matchBackReference(t, context, .backward)
 
                 case .parenthesesSubpattern:
                     let result = matchParentheses(t, context)
@@ -2069,23 +2053,23 @@ private struct Matcher<Unit: FixedWidthInteger & UnsignedInteger>: ~Copyable, ~E
                     matched = false
 
                 case .patternCharacterOnce, .patternCharacterFixed, .patternCharacterGreedy, .patternCharacterNonGreedy:
-                    matched = backtrackPatternCharacter(t, context, yarrForward)
+                    matched = backtrackPatternCharacter(t, context, .forward)
                 case .patternCharacterOnceBackward, .patternCharacterFixedBackward, .patternCharacterGreedyBackward,
                     .patternCharacterNonGreedyBackward:
-                    matched = backtrackPatternCharacter(t, context, yarrBackward)
+                    matched = backtrackPatternCharacter(t, context, .backward)
                 case .patternCasedCharacterOnce, .patternCasedCharacterFixed, .patternCasedCharacterGreedy, .patternCasedCharacterNonGreedy:
-                    matched = backtrackPatternCasedCharacter(t, context, yarrForward)
+                    matched = backtrackPatternCasedCharacter(t, context, .forward)
                 case .patternCasedCharacterOnceBackward, .patternCasedCharacterFixedBackward, .patternCasedCharacterGreedyBackward,
                     .patternCasedCharacterNonGreedyBackward:
-                    matched = backtrackPatternCasedCharacter(t, context, yarrBackward)
+                    matched = backtrackPatternCasedCharacter(t, context, .backward)
                 case .characterClass:
-                    matched = backtrackCharacterClass(t, context, yarrForward)
+                    matched = backtrackCharacterClass(t, context, .forward)
                 case .characterClassBackward:
-                    matched = backtrackCharacterClass(t, context, yarrBackward)
+                    matched = backtrackCharacterClass(t, context, .backward)
                 case .backReference:
-                    matched = backtrackBackReference(t, context, yarrForward)
+                    matched = backtrackBackReference(t, context, .forward)
                 case .backReferenceBackward:
-                    matched = backtrackBackReference(t, context, yarrBackward)
+                    matched = backtrackBackReference(t, context, .backward)
 
                 case .parenthesesSubpattern:
                     let result = backtrackParentheses(t, context)

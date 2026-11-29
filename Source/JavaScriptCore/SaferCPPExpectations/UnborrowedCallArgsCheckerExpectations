@@ -151,5 +151,4 @@ wasm/js/WebAssemblyBuiltin.cpp
 wasm/js/WebAssemblyModuleConstructor.cpp
 yarr/YarrInterpreter.cpp
 yarr/YarrJIT.cpp
-yarr/YarrParser.h
 yarr/YarrPattern.cpp

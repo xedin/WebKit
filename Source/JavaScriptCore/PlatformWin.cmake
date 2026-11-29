@@ -33,9 +33,32 @@ set(_jsc_swift_sources
     runtime/JSBigIntDigitsPrimitives.swift
 
     yarr/YarrByteCompiler.swift
+    yarr/YarrCharacterClass.swift
+    yarr/YarrCharacterClassConstructor.swift
+    yarr/YarrFirstCharacterBitmap.swift
     yarr/YarrInterpreterMatcher.swift
+    yarr/YarrJITContext.swift
+    yarr/YarrJITGenerator+Assertions.swift
+    yarr/YarrJITGenerator+BackReferences.swift
+    yarr/YarrJITGenerator+BoyerMoore.swift
+    yarr/YarrJITGenerator+BoyerMooreScalar.swift
+    yarr/YarrJITGenerator+Lookarounds.swift
+    yarr/YarrJITGenerator+Parentheses.swift
+    yarr/YarrJITGenerator+SIMD.swift
+    yarr/YarrJITGenerator+Terms.swift
+    yarr/YarrJITGenerator.swift
+    yarr/YarrKeptPattern.swift
+    yarr/YarrParser.swift
+    yarr/YarrPattern+Dump.swift
+    yarr/YarrPattern.swift
+    yarr/YarrPatternConstructor.swift
+    yarr/YarrPatternCreation.swift
+    yarr/YarrSyntaxChecker.swift
+    yarr/YarrTestSupport.swift
 )
 list(TRANSFORM _jsc_swift_sources PREPEND "${JAVASCRIPTCORE_DIR}/")
+# Generated from yarr/YarrJITAssemblerOperations.in (CMakeLists.txt).
+list(APPEND _jsc_swift_sources "${JavaScriptCore_DERIVED_SOURCES_DIR}/YarrJITContextOperations.swift")
 set(_jsc_swift_dir "${JavaScriptCore_DERIVED_SOURCES_DIR}/JSCSwift")
 set(_jsc_swift_obj "${_jsc_swift_dir}/JSCSwift.obj")
 set(_jsc_swift_hdr "${JavaScriptCore_DERIVED_SOURCES_DIR}/JSCSwift-Swift.h")
@@ -74,12 +97,16 @@ add_custom_command(
     DEPENDS ${_jsc_swift_sources} "${JAVASCRIPTCORE_DIR}/JSCSwiftBoundary.modulemap"
         "${JAVASCRIPTCORE_DIR}/runtime/JSBigIntSwiftDigits.h"
         "${JAVASCRIPTCORE_DIR}/yarr/YarrInterpreterSwiftTypes.h"
+        "${JAVASCRIPTCORE_DIR}/yarr/YarrJITTrapStepCase.h"
+        "${JAVASCRIPTCORE_DIR}/yarr/YarrJITSwiftAssembler.h"
+        "${JavaScriptCore_DERIVED_SOURCES_DIR}/YarrJITAssemblerOperations.h"
+        "${JavaScriptCore_DERIVED_SOURCES_DIR}/YarrJITAssemblerPrivateOperations.h"
     COMMENT "Compiling JSCSwift"
     VERBATIM)
 add_custom_target(JSCSwift DEPENDS "${_jsc_swift_obj}" "${_jsc_swift_hdr}")
 list(APPEND JavaScriptCore_SOURCES "${_jsc_swift_obj}")
 set_source_files_properties("${_jsc_swift_obj}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
-# JSBigInt.cpp and YarrInterpreter.cpp, in unified sources, include the generated header.
+# The C++ that includes JSCSwiftInlines.h needs the generated header.
 list(APPEND JavaScriptCore_DEPENDENCIES JSCSwift)
 # <swiftToCxx/_SwiftCxxInteroperability.h>, which the generated header includes.
 list(APPEND JavaScriptCore_PRIVATE_INCLUDE_DIRECTORIES "${_jsc_swift_usr}/lib/swift")

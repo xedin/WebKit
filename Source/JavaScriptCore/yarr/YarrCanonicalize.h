@@ -89,32 +89,6 @@ inline const CanonicalizationRange* canonicalRangeInfoFor(char32_t ch, Canonical
     }
 }
 
-// Should only be called for characters that have one canonically matching value.
-inline char32_t getCanonicalPair(const CanonicalizationRange* info, char32_t ch)
-{
-    ASSERT(ch >= info->begin && ch <= info->end);
-    switch (info->type) {
-    case CanonicalizeRangeLo:
-        return ch + info->value;
-    case CanonicalizeRangeHi:
-        return ch - info->value;
-    case CanonicalizeAlternatingAligned:
-        return ch ^ 1;
-    case CanonicalizeAlternatingUnaligned:
-        return ((ch - 1) ^ 1) + 1;
-    default:
-        RELEASE_ASSERT_NOT_REACHED();
-    }
-    RELEASE_ASSERT_NOT_REACHED();
-    return 0;
-}
-
-// Returns true if no other UCS2 codepoint can match this value.
-inline bool isCanonicallyUnique(char32_t ch, CanonicalMode canonicalMode = CanonicalMode::UCS2)
-{
-    return canonicalRangeInfoFor(ch, canonicalMode)->type == CanonicalizeUnique;
-}
-
 // Returns true if values are equal, under the canonicalization rules.
 inline bool areCanonicallyEquivalent(char32_t a, char32_t b, CanonicalMode canonicalMode = CanonicalMode::UCS2)
 {

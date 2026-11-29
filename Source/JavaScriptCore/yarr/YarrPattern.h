@@ -31,27 +31,35 @@
 #include <JavaScriptCore/YarrFlags.h>
 #include <JavaScriptCore/YarrUnicodeProperties.h>
 #include <array>
-#include <limits>
 #include <wtf/BitSet.h>
-#include <wtf/CheckedArithmetic.h>
 #include <wtf/FixedVector.h>
 #include <wtf/HashMap.h>
 #include <wtf/OptionSet.h>
-#include <wtf/PrintStream.h>
 #include <wtf/TZoneMalloc.h>
 #include <wtf/Vector.h>
 #include <wtf/text/StringHash.h>
 
-namespace JSC { namespace Yarr {
+namespace JSCSwift {
+class YarrKeptPattern;
+}
 
-struct YarrPattern;
-struct PatternDisjunction;
+namespace JSC { namespace Yarr {
 
 // Superset of the Latin-1 bytes that can begin a match (a clear bit guarantees no match begins
 // there), or nullopt when no sound filter exists. The filter position is selected from the flags:
 // sticky filters at lastIndex; a non-global non-sticky pattern filters at position 0 (only when
 // ^-anchored and not multiline); any other pattern has no filter. Safe to call on a compiler thread.
 JS_EXPORT_PRIVATE std::optional<WTF::BitSet<256>> computeFirstCharacterBitmap(StringView, OptionSet<Flags>);
+
+// The strings RegExp::finishCreation reads of a pattern with an atom or capture group names, from the words
+// yarrCreationMetadata() in YarrPatternCreation.swift writes. The members are named as YarrPattern's, which
+// RegExp::updateMetadataFromPattern reads the same way.
+struct YarrCreationMetadata {
+    String m_atom;
+    Vector<String> m_captureGroupNames;
+    HashMap<String, Vector<unsigned>> m_namedGroupToParenIndices;
+};
+YarrCreationMetadata decodeCreationMetadata(std::span<const uint32_t> words);
 
 enum class CompileMode : uint8_t {
     Legacy,
@@ -143,17 +151,6 @@ public:
     {
     }
 
-    NODELETE bool hasNonBMPCharacters() const { return m_characterWidths & CharacterClassWidths::HasNonBMPChars; }
-
-    bool hasOneCharacterSize() const { return m_characterWidths == CharacterClassWidths::HasBMPChars || m_characterWidths == CharacterClassWidths::HasNonBMPChars; }
-    bool hasOnlyBMPCharacters() const { return m_characterWidths == CharacterClassWidths::HasBMPChars; }
-    bool hasOnlyNonBMPCharacters() const { return m_characterWidths == CharacterClassWidths::HasNonBMPChars; }
-    bool hasStrings() const { return !m_strings.isEmpty(); }
-    bool hasSingleCharacters() const { return !m_matches8.isEmpty() || !m_ranges8.isEmpty() || !m_matches32.isEmpty() || !m_ranges32.isEmpty(); }
-
-    std::optional<char16_t> hasSharedLeadSurrogate() const;
-    bool hasOnlyNonSurrogateBMPCharacters() const;
-
     Vector<Vector<char32_t>> m_strings;
     Vector<char32_t> m_matches8;
     Vector<CharacterRange> m_ranges8;
@@ -166,7 +163,6 @@ public:
     public:
         std::array<uint8_t, latin1TableSize> data { { } };
     };
-    std::unique_ptr<ByteTable> m_latin1Table;
 
     Table m_table;
     CharacterClassWidths m_characterWidths;
@@ -183,7 +179,9 @@ public:
     static constexpr unsigned wordShift = 6;
     static constexpr char32_t maxLimit = 0x20000;
 
-    explicit CharacterClassBitTable(const CharacterClass&);
+    // A table the JIT computed: RELEASE_ASSERTs that its limit is within maxLimit and every word index is in
+    // range, as far as the code that reads it relies on.
+    CharacterClassBitTable(std::span<const uint16_t> wordIndices, std::span<const uint64_t> words);
 
     char32_t limit() const { return m_wordIndices.size() << wordShift; }
     std::span<const uint16_t> wordIndices() const LIFETIME_BOUND { return m_wordIndices.span(); }
@@ -196,44 +194,6 @@ private:
     FixedVector<uint64_t> m_words;
 };
 
-struct ClassSet : public CharacterClass {
-    WTF_MAKE_TZONE_ALLOCATED(ClassSet);
-public:
-    ClassSet()
-        : CharacterClass()
-        , m_inCanonicalForm(true)
-    {
-    }
-
-    ClassSet(const char* table, bool inverted)
-        : CharacterClass(table, inverted)
-        , m_inCanonicalForm(true)
-    {
-    }
-
-    ClassSet(std::initializer_list<char32_t> matches8, std::initializer_list<CharacterRange> ranges8, std::initializer_list<char32_t> matches32, std::initializer_list<CharacterRange> ranges32, CharacterClassWidths widths)
-        : CharacterClass(matches8, ranges8, matches32, ranges32, widths)
-        , m_inCanonicalForm(true)
-    {
-    }
-
-    ClassSet(std::initializer_list<Vector<char32_t>> strings, std::initializer_list<char32_t> matches8, std::initializer_list<CharacterRange> ranges8, std::initializer_list<char32_t> matches32, std::initializer_list<CharacterRange> ranges32, CharacterClassWidths widths)
-        : CharacterClass(matches8, ranges8, matches32, ranges32, widths)
-        , m_strings(strings)
-        , m_inCanonicalForm(true)
-    {
-    }
-
-    ClassSet(std::initializer_list<Vector<char32_t>> strings, bool inCanonicalForm)
-        : m_strings(strings)
-        , m_inCanonicalForm(inCanonicalForm)
-    {
-    }
-
-    Vector<Vector<char32_t>> m_strings;
-    bool m_inCanonicalForm : 1;
-};
-
 enum class QuantifierType : uint8_t {
     FixedCount,
     Greedy,
@@ -244,381 +204,6 @@ enum MatchDirection : uint8_t {
     // The code assumes that Forward is 0 and Backward is 1.
     Forward = 0,
     Backward = 1
-};
-
-struct PatternTerm {
-    enum class Type : uint8_t {
-        AssertionBOL,
-        AssertionEOL,
-        AssertionBOI,
-        AssertionEOI,
-        AssertionWordBoundary,
-        PatternCharacter,
-        CharacterClass,
-        NumberedBackReference,
-        NamedBackReference,
-        NumberedForwardReference,
-        NamedForwardReference,
-        ParenthesesSubpattern,
-        ParentheticalAssertion,
-        DotStarEnclosure,
-    };
-    Type type;
-    OptionSet<Flags> m_currentFlags;
-    bool m_capture : 1;
-    bool m_invert : 1;
-    bool m_withOptionalLineTerminator : 1;
-    MatchDirection m_matchDirection : 1;
-    QuantifierType quantityType;
-    Checked<unsigned> quantityMinCount;
-    Checked<unsigned> quantityMaxCount;
-    union {
-        char32_t patternCharacter;
-        const CharacterClass* characterClass;
-        unsigned backReferenceSubpatternId;
-        struct {
-            PatternDisjunction* disjunction;
-            unsigned subpatternId;
-            unsigned lastSubpatternId;
-            bool isCopy : 1;
-            bool isTerminal : 1;
-            bool isStringList : 1;
-            bool isEOLStringList: 1;
-        } parentheses;
-        struct {
-            bool bolAnchor : 1;
-            bool eolAnchor : 1;
-        } anchors;
-    };
-    unsigned inputPosition;
-    unsigned frameLocation;
-
-    // Set by YarrPattern's auto-possessification pass for a Greedy single-character
-    // (PatternCharacter / CharacterClass) term whose following mandatory term can never
-    // match a character this term matches. Backtracking into such a term is always futile,
-    // so the JIT generates a possessive (no-give-back) backtrack instead of the retry loop.
-    bool m_possessive { false };
-
-    PatternTerm(char32_t ch, OptionSet<Flags> currFlags, MatchDirection matchDirection = Forward)
-        : type(PatternTerm::Type::PatternCharacter)
-        , m_currentFlags(currFlags)
-        , m_capture(false)
-        , m_invert(false)
-        , m_withOptionalLineTerminator(false)
-        , m_matchDirection(matchDirection)
-    {
-        patternCharacter = ch;
-        quantityType = QuantifierType::FixedCount;
-        quantityMinCount = quantityMaxCount = 1;
-    }
-
-    PatternTerm(const CharacterClass* charClass, bool invert, OptionSet<Flags> currFlags, MatchDirection matchDirection = Forward)
-        : type(PatternTerm::Type::CharacterClass)
-        , m_currentFlags(currFlags)
-        , m_capture(false)
-        , m_invert(invert)
-        , m_withOptionalLineTerminator(false)
-        , m_matchDirection(matchDirection)
-    {
-        characterClass = charClass;
-        quantityType = QuantifierType::FixedCount;
-        quantityMinCount = quantityMaxCount = 1;
-    }
-
-    PatternTerm(Type type, unsigned subpatternId, PatternDisjunction* disjunction, OptionSet<Flags> currFlags, bool capture = false, bool invert = false, MatchDirection matchDirection = Forward)
-        : type(type)
-        , m_currentFlags(currFlags)
-        , m_capture(capture)
-        , m_invert(invert)
-        , m_withOptionalLineTerminator(false)
-        , m_matchDirection(matchDirection)
-    {
-        parentheses.disjunction = disjunction;
-        parentheses.subpatternId = subpatternId;
-        parentheses.isCopy = false;
-        parentheses.isTerminal = false;
-        parentheses.isStringList = false;
-        parentheses.isEOLStringList = false;
-        quantityType = QuantifierType::FixedCount;
-        quantityMinCount = quantityMaxCount = 1;
-    }
-    
-    PatternTerm(Type type, OptionSet<Flags> currFlags, bool invert = false)
-        : type(type)
-        , m_currentFlags(currFlags)
-        , m_capture(false)
-        , m_invert(invert)
-        , m_withOptionalLineTerminator(false)
-        , m_matchDirection(Forward)
-    {
-        quantityType = QuantifierType::FixedCount;
-        quantityMinCount = quantityMaxCount = 1;
-    }
-
-    PatternTerm(unsigned spatternId, OptionSet<Flags> currFlags)
-        : type(Type::NumberedBackReference)
-        , m_currentFlags(currFlags)
-        , m_capture(false)
-        , m_invert(false)
-        , m_withOptionalLineTerminator(false)
-        , m_matchDirection(Forward)
-    {
-        backReferenceSubpatternId = spatternId;
-        quantityType = QuantifierType::FixedCount;
-        quantityMinCount = quantityMaxCount = 1;
-    }
-
-    PatternTerm(bool bolAnchor, bool eolAnchor, OptionSet<Flags> currFlags)
-        : type(Type::DotStarEnclosure)
-        , m_currentFlags(currFlags)
-        , m_capture(false)
-        , m_invert(false)
-        , m_withOptionalLineTerminator(false)
-        , m_matchDirection(Forward)
-    {
-        anchors.bolAnchor = bolAnchor;
-        anchors.eolAnchor = eolAnchor;
-        quantityType = QuantifierType::FixedCount;
-        quantityMinCount = quantityMaxCount = 1;
-    }
-
-    static PatternTerm NamedBackReference(unsigned subpatternId, OptionSet<Flags> currFlags)
-    {
-        NODELETE PatternTerm term(subpatternId, currFlags);
-        ASSERT(term.type == Type::NumberedBackReference);
-        term.type = Type::NamedBackReference;
-        return term;
-    }
-
-    static PatternTerm NumberedForwardReference(OptionSet<Flags> currFlags)
-    {
-        auto term = PatternTerm(Type::NumberedForwardReference, currFlags);
-        term.backReferenceSubpatternId = 0;
-        return term;
-    }
-
-    static PatternTerm NamedForwardReference(OptionSet<Flags> currFlags)
-    {
-        auto term = PatternTerm(Type::NamedForwardReference, currFlags);
-        term.backReferenceSubpatternId = 0;
-        return term;
-    }
-
-    static PatternTerm BOL(OptionSet<Flags> currFlags)
-    {
-        return PatternTerm(Type::AssertionBOL, currFlags);
-    }
-
-    static PatternTerm EOL(OptionSet<Flags> currFlags)
-    {
-        return PatternTerm(Type::AssertionEOL, currFlags);
-    }
-
-    static PatternTerm BOI(OptionSet<Flags> currFlags)
-    {
-        return PatternTerm(Type::AssertionBOI, currFlags);
-    }
-
-    static PatternTerm EOI(bool withOptionalLineTerminator, OptionSet<Flags> currFlags)
-    {
-        auto term = PatternTerm(Type::AssertionEOI, currFlags);
-        term.m_withOptionalLineTerminator = withOptionalLineTerminator;
-        return term;
-    }
-
-    static PatternTerm WordBoundary(bool invert, OptionSet<Flags> currFlags)
-    {
-        return PatternTerm(Type::AssertionWordBoundary, currFlags, invert);
-    }
-
-    void convertToNumberedBackreference()
-    {
-        ASSERT(type == Type::NumberedForwardReference);
-        type = Type::NumberedBackReference;
-    }
-
-    void convertToNamedBackreference()
-    {
-        ASSERT(type == Type::NamedForwardReference);
-        type = Type::NamedBackReference;
-    }
-
-    NODELETE bool invert() const
-    {
-        return m_invert;
-    }
-
-    NODELETE void setMatchDirection(MatchDirection matchDirection)
-    {
-        m_matchDirection = matchDirection;
-    }
-
-    NODELETE MatchDirection matchDirection() const
-    {
-        return m_matchDirection;
-    }
-
-    bool capture() const
-    {
-        return m_capture;
-    }
-
-    bool possessive() const
-    {
-        return m_possessive;
-    }
-
-    NODELETE bool ignoreCase() const
-    {
-        return m_currentFlags.contains(Flags::IgnoreCase);
-    }
-
-    NODELETE bool multiline() const
-    {
-        return m_currentFlags.contains(Flags::Multiline);
-    }
-
-    NODELETE bool dotAll() const
-    {
-        return m_currentFlags.contains(Flags::DotAll);
-    }
-
-    bool isFixedWidthCharacterClass() const
-    {
-        return type == Type::CharacterClass && characterClass->hasOneCharacterSize() && !invert();
-    }
-
-    bool containsAnyCaptures() const
-    {
-        ASSERT(this->type == Type::ParenthesesSubpattern
-            || this->type == Type::ParentheticalAssertion);
-        return parentheses.lastSubpatternId && parentheses.lastSubpatternId >= parentheses.subpatternId;
-    }
-
-    void quantify(unsigned count, QuantifierType type)
-    {
-        quantityMinCount = 0;
-        quantityMaxCount = count;
-        quantityType = type;
-    }
-
-    void quantify(unsigned minCount, unsigned maxCount, QuantifierType type)
-    {
-        // Currently only Parentheses can specify a non-zero min with a different max.
-        ASSERT(this->type == Type::ParenthesesSubpattern || !minCount || minCount == maxCount);
-        ASSERT(minCount <= maxCount);
-        quantityMinCount = minCount;
-        quantityMaxCount = maxCount;
-        quantityType = type;
-    }
-
-    void dumpQuantifier(PrintStream&);
-    void dump(PrintStream&, YarrPattern*, unsigned);
-};
-
-struct PatternAlternative {
-    WTF_MAKE_TZONE_ALLOCATED(PatternAlternative);
-public:
-    PatternAlternative(PatternDisjunction* disjunction, unsigned firstSubpatternId, MatchDirection matchDirection = Forward)
-        : m_parent(disjunction)
-        , m_firstSubpatternId(firstSubpatternId)
-        , m_lastSubpatternId(0)
-        , m_direction(matchDirection)
-        , m_onceThrough(false)
-        , m_hasFixedSize(false)
-        , m_startsWithBOL(false)
-        , m_containsBOL(false)
-        , m_isLastAlternative(false)
-    {
-    }
-
-    unsigned lastTermIndex()
-    {
-        ASSERT(m_terms.size());
-        return m_terms.size() - 1;
-    }
-
-    PatternTerm& lastTerm()
-    {
-        return m_terms[lastTermIndex()];
-    }
-    
-    void removeLastTerm()
-    {
-        ASSERT(m_terms.size());
-        m_terms.shrink(m_terms.size() - 1);
-    }
-    
-    void setOnceThrough()
-    {
-        m_onceThrough = true;
-    }
-    
-    bool onceThrough()
-    {
-        return m_onceThrough;
-    }
-
-    bool needToCleanupCaptures() const
-    {
-        return !!m_lastSubpatternId;
-    }
-
-    unsigned firstCleanupSubpatternId()
-    {
-        unsigned firstSubpatternIdToClear = m_firstSubpatternId;
-
-        // We want to clear subpatterns, which start at 1.
-        if (!firstSubpatternIdToClear)
-            firstSubpatternIdToClear++;
-        
-        ASSERT(firstSubpatternIdToClear <= m_lastSubpatternId);
-
-        return firstSubpatternIdToClear;
-    }
-
-    MatchDirection matchDirection() const
-    {
-        return m_direction;
-    }
-
-    void dump(PrintStream&, YarrPattern*, unsigned);
-
-    Vector<PatternTerm> m_terms;
-    PatternDisjunction* m_parent;
-    unsigned m_minimumSize;
-    unsigned m_firstSubpatternId;
-    unsigned m_lastSubpatternId;
-    MatchDirection m_direction;
-    bool m_onceThrough : 1;
-    bool m_hasFixedSize : 1;
-    bool m_startsWithBOL : 1;
-    bool m_containsBOL : 1;
-    bool m_isLastAlternative : 1;
-};
-
-struct PatternDisjunction {
-    WTF_MAKE_TZONE_ALLOCATED(PatternDisjunction);
-public:
-    PatternDisjunction(PatternAlternative* parent = nullptr)
-        : m_parent(parent)
-        , m_hasFixedSize(false)
-    {
-    }
-    
-    PatternAlternative* addNewAlternative(unsigned firstSubpatternId = 1, MatchDirection matchDirection = Forward)
-    {
-        m_alternatives.append(makeUnique<PatternAlternative>(this, firstSubpatternId, matchDirection));
-        return static_cast<PatternAlternative*>(m_alternatives.last().get());
-    }
-
-    void dump(PrintStream&, YarrPattern*, unsigned);
-
-    Vector<std::unique_ptr<PatternAlternative>> m_alternatives;
-    PatternAlternative* m_parent;
-    unsigned m_minimumSize;
-    unsigned m_callFrameSize;
-    bool m_hasFixedSize;
 };
 
 // You probably don't want to be calling these functions directly
@@ -637,47 +222,19 @@ std::unique_ptr<CharacterClass> nonspacesCreate();
 std::unique_ptr<CharacterClass> nonwordcharCreate();
 std::unique_ptr<CharacterClass> nonwordUnicodeIgnoreCaseCharCreate();
 
-struct TermChain {
-    TermChain(PatternTerm term)
-        : term(term)
-    {}
-
-    PatternTerm term;
-    Vector<TermChain> hotTerms;
-};
-
-
+// A parsed pattern (a YarrKeptPattern holds its model), which byteCompile() compiles, and the scalars its
+// readers read. Nothing else of the pattern is copied into C++.
 struct YarrPattern {
+    WTF_MAKE_NONCOPYABLE(YarrPattern);
+public:
     JS_EXPORT_PRIVATE YarrPattern(StringView pattern, OptionSet<Flags>, ErrorCode&, ExecutionMode = ExecutionMode::IncludeSubpatterns);
+    // Adopts the RegExp's creation model when it is the model this one would be (YarrKeptPattern.takeModel), and parses
+    // otherwise; `kept` holds nothing afterwards either way. It prints no dump: the RegExp compile that
+    // calls it has printed one.
+    YarrPattern(StringView pattern, OptionSet<Flags>, ErrorCode&, JSCSwift::YarrKeptPattern&);
+    JS_EXPORT_PRIVATE ~YarrPattern();
 
-    void resetForReparsing()
-    {
-        m_numSubpatterns = 0;
-        m_initialStartValueFrameLocation = 0;
-        m_numDuplicateNamedCaptureGroups = 0;
-        m_maxParenContextFrameSize = 0;
-
-        m_containsBackreferences = false;
-        m_containsBOL = false;
-        m_containsLookbehinds = false;
-        m_containsUnsignedLengthPattern = false;
-        m_hasCopiedParenSubexpressions = false;
-        m_hasNamedCaptureGroups = false;
-        m_saveInitialStartValue = false;
-
-        unicodePropertiesCached.clear();
-
-        m_disjunctions.clear();
-        m_userCharacterClasses.clear();
-        m_captureGroupNames.clear();
-        m_namedGroupToParenIndices.clear();
-        m_duplicateNamedGroupForSubpatternId.clear();
-    }
-
-    bool containsUnsignedLengthPattern()
-    {
-        return m_containsUnsignedLengthPattern;
-    }
+    unsigned offsetsSize() const { return (m_numSubpatterns + 1) * 2 + m_numDuplicateNamedCaptureGroups; }
 
 private:
     template<std::unique_ptr<CharacterClass> (*create)()>
@@ -694,164 +251,27 @@ public:
     static const CharacterClass* nonspacesCharacterClass();
     static const CharacterClass* nonwordcharCharacterClass();
     static const CharacterClass* nonwordUnicodeIgnoreCaseCharCharacterClass();
-    const CharacterClass* unicodeCharacterClassFor(BuiltInCharacterClassID, bool ignoreCase, bool invert);
 
-    unsigned offsetVectorBaseForNamedCaptures() const
-    {
-        return (m_numSubpatterns + 1) * 2;
-    }
-
-    unsigned offsetsSize() const
-    {
-        return offsetVectorBaseForNamedCaptures() + m_numDuplicateNamedCaptureGroups;
-    }
-
-    unsigned offsetForDuplicateNamedGroupId(unsigned duplicateNamedGroupId)
-    {
-        ASSERT(duplicateNamedGroupId);
-        return offsetVectorBaseForNamedCaptures() + duplicateNamedGroupId - 1;
-    }
-
-    JS_EXPORT_PRIVATE void dumpPatternString(PrintStream& out, StringView patternString);
-    JS_EXPORT_PRIVATE void dumpPattern(StringView pattern);
-    JS_EXPORT_PRIVATE void dumpPattern(PrintStream& out, StringView pattern);
-
-    bool global() const { return m_flags.contains(Flags::Global); }
-    bool ignoreCase() const { return m_flags.contains(Flags::IgnoreCase); }
-    bool multiline() const { return m_flags.contains(Flags::Multiline); }
-    bool hasIndices() const { return m_flags.contains(Flags::HasIndices); }
-    bool sticky() const { return m_flags.contains(Flags::Sticky); }
-    bool unicode() const { return m_flags.contains(Flags::Unicode); }
-    bool unicodeSets() const { return m_flags.contains(Flags::UnicodeSets); }
-    bool eitherUnicode() const { return unicode() || unicodeSets(); }
-    bool dotAll() const { return m_flags.contains(Flags::DotAll); }
-
-    bool hasDuplicateNamedCaptureGroups() const { return !!m_numDuplicateNamedCaptureGroups; }
-    static constexpr unsigned endAnchoredFixedSizeNotSet = std::numeric_limits<unsigned>::max();
-    bool hasEndAnchoredFixedSize() const { return m_endAnchoredFixedSize != endAnchoredFixedSizeNotSet; }
-
-    CompileMode compileMode() const
-    {
-        if (unicode())
-            return CompileMode::Unicode;
-
-        if (unicodeSets())
-            return CompileMode::UnicodeSets;
-
-        return CompileMode::Legacy;
-    }
-
-    // An anonymous struct, so Swift reads and writes these bitfields of a noncopyable value without
-    // consuming it (KIT/docs/interop-limitations.md 74, 75). Same layout and C++ uses as bare bitfields.
-    struct {
-        bool m_containsBackreferences : 1 { false };
-        bool m_containsBOL : 1 { false };
-        bool m_containsLookbehinds : 1 { false };
-        bool m_containsUnsignedLengthPattern : 1 { false };
-        bool m_containsModifiers : 1 { false };
-        bool m_hasCopiedParenSubexpressions : 1 { false };
-        bool m_hasNamedCaptureGroups : 1 { false };
-        bool m_saveInitialStartValue : 1 { false };
-    };
-    ExecutionMode m_executionMode { ExecutionMode::IncludeSubpatterns };
-    OptionSet<Flags> m_flags;
-    SpecificPattern m_specificPattern { SpecificPattern::None };
-    unsigned m_endAnchoredFixedSize { endAnchoredFixedSizeNotSet };
     unsigned m_numSubpatterns { 0 };
-    unsigned m_initialStartValueFrameLocation { 0 };
     unsigned m_numDuplicateNamedCaptureGroups { 0 };
-    // Maximum interior frame size (m_callFrameSize - (base+4)) of any repeating
-    // ParenthesesSubpattern term.
-    unsigned m_maxParenContextFrameSize { 0 };
-    PatternDisjunction* m_body;
-    Vector<std::unique_ptr<PatternDisjunction>, 4> m_disjunctions;
-    Vector<std::unique_ptr<CharacterClass>> m_userCharacterClasses;
-    Vector<String> m_captureGroupNames;
-    // The contents of the RHS Vector of m_namedGroupToParenIndices depends on whether the String is a
-    // duplicate named group or not.
-    // For a named group that is only used once in the pattern, the vector size is one and the only entry
-    // is the subpatterenId for a non-duplicate named group.
-    // For a duplicate named group, the size will be greater than 2. The first vector entry it is the
-    // duplicateNamedGroupId. Subsequent vector entries are the subpatternId's for that duplicateNamedGroupId.
-    HashMap<String, Vector<unsigned>> m_namedGroupToParenIndices;
-    Vector<unsigned> m_duplicateNamedGroupForSubpatternId;
-    String m_atom;
+    unsigned m_minimumSize { 0 };
+    bool m_containsUnsignedLengthPattern { false };
+    // The model, which byteCompile() takes out: empty after an error and after the byte compile.
+    std::unique_ptr<JSCSwift::YarrKeptPattern> m_model;
 
 private:
-    ErrorCode compile(StringView patternString);
-
-    HashMap<unsigned, const CharacterClass*> unicodePropertiesCached;
+    void build(StringView, OptionSet<Flags>, ErrorCode&, ExecutionMode, JSCSwift::YarrKeptPattern&);
+    // The --dumpCompiledRegExpPatterns dump of the parsed model, whose pattern string is `pattern`.
+    void dump(StringView pattern);
 };
 
-    void indentForNestingLevel(PrintStream&, unsigned);
-    void dumpChar32(PrintStream&, char32_t);
-    void dumpCharacterClass(PrintStream&, YarrPattern*, const CharacterClass*);
+// The --dumpCompiledRegExpPatterns dump of the pattern in `mode`, when the option is on and the pattern parses. Out of
+// line, so the YarrPattern is not in its callers' frames.
+void dumpCompiledPattern(StringView, OptionSet<Flags>, ExecutionMode);
 
-    struct BackTrackInfoPatternCharacter {
-        uintptr_t begin; // Only needed for unicode patterns
-        uintptr_t matchAmount;
-
-        static unsigned beginIndex() { return offsetof(BackTrackInfoPatternCharacter, begin) / sizeof(uintptr_t); }
-        static unsigned matchAmountIndex() { return offsetof(BackTrackInfoPatternCharacter, matchAmount) / sizeof(uintptr_t); }
-    };
-
-    struct BackTrackInfoCharacterClass {
-        uintptr_t begin; // Only needed for unicode patterns
-        uintptr_t matchAmount;
-
-        static unsigned beginIndex() { return offsetof(BackTrackInfoCharacterClass, begin) / sizeof(uintptr_t); }
-        static unsigned matchAmountIndex() { return offsetof(BackTrackInfoCharacterClass, matchAmount) / sizeof(uintptr_t); }
-    };
-
-    struct BackTrackInfoBackReference {
-        uintptr_t begin; // Not really needed for greedy quantifiers.
-        uintptr_t matchAmount; // Not really needed for fixed quantifiers.
-        uintptr_t backReferenceSize; // Used by greedy quantifiers to backtrack.
-
-        static unsigned beginIndex() { return offsetof(BackTrackInfoBackReference, begin) / sizeof(uintptr_t); }
-        static unsigned matchAmountIndex() { return offsetof(BackTrackInfoBackReference, matchAmount) / sizeof(uintptr_t); }
-        static unsigned backReferenceSizeIndex() { return offsetof(BackTrackInfoBackReference, backReferenceSize) / sizeof(uintptr_t); }
-    };
-
-    struct BackTrackInfoAlternative {
-        union {
-            uintptr_t offset;
-        };
-    };
-
-    struct BackTrackInfoParentheticalAssertion {
-        uintptr_t begin;
-
-        static unsigned beginIndex() { return offsetof(BackTrackInfoParentheticalAssertion, begin) / sizeof(uintptr_t); }
-    };
-
-    struct BackTrackInfoParenthesesOnce {
-        uintptr_t begin;
-        uintptr_t returnAddress;
-
-        static unsigned beginIndex() { return offsetof(BackTrackInfoParenthesesOnce, begin) / sizeof(uintptr_t); }
-        static unsigned returnAddressIndex() { return offsetof(BackTrackInfoParenthesesOnce, returnAddress) / sizeof(uintptr_t); }
-    };
-
-    struct BackTrackInfoParenthesesTerminal {
-        uintptr_t begin;
-        uintptr_t entryPosition;
-
-        static unsigned beginIndex() { return offsetof(BackTrackInfoParenthesesTerminal, begin) / sizeof(uintptr_t); }
-        static unsigned entryPositionIndex() { return offsetof(BackTrackInfoParenthesesTerminal, entryPosition) / sizeof(uintptr_t); }
-    };
-
-    struct BackTrackInfoParentheses {
-        uintptr_t begin;
-        uintptr_t returnAddress;
-        uintptr_t matchAmount;
-        uintptr_t parenContextHead;
-
-        static unsigned beginIndex() { return offsetof(BackTrackInfoParentheses, begin) / sizeof(uintptr_t); }
-        static unsigned returnAddressIndex() { return offsetof(BackTrackInfoParentheses, returnAddress) / sizeof(uintptr_t); }
-        static unsigned matchAmountIndex() { return offsetof(BackTrackInfoParentheses, matchAmount) / sizeof(uintptr_t); }
-        static unsigned parenContextHeadIndex() { return offsetof(BackTrackInfoParentheses, parenContextHead) / sizeof(uintptr_t); }
-    };
+// The BMP table of YarrCharacterClass.swift's SharedCharacterClass index, for YarrJITSwiftAssembler: RELEASE_ASSERTs
+// that the index is in range and that the class has a table.
+const char* yarrSharedCharacterClassTable(unsigned index);
 
 } } // namespace JSC::Yarr
 
